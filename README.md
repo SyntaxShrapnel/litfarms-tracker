@@ -21,7 +21,8 @@ This is an independent, unofficial project and is not affiliated with, endorsed 
 - Responsive grid layout
 - Tiled top bar: the very top bar (logo, Flower and Merchandise buttons, timer, settings and cart icons) uses the same tiled monogram background as the footer and the Group Tiers headers, with a slow drift
 - Product cards with dynamic images and a type label: Indica, Hybrid, Sativa, or Unknown Type, color coded with LitFarms' strain colors (Hybrid green `#a8e600`, Indica lavender `#d7c8ff`, Sativa orange `#ff8a00`)
-- Tier tabs (Essential, Preferred, Supreme) on every product that list only the tiers that are available, even when there is just one. Tabs and cart tier badges use the LitFarms tier colors: Preferred blue `#0057ff`, Supreme red `#ed1c24`, and Essential gray `#bdbdbd`
+- Tier tabs (Essential, Preferred, Supreme, and 28G Smalls) on every product that list only the tiers that are available, even when there is just one. Tabs wrap to a second line on narrow cards so every tier name stays readable. Tabs and cart tier badges use the LitFarms tier colors: Preferred blue `#0057ff`, Supreme red `#ed1c24`, 28G Smalls indigo `#5865f2`, and Essential gray `#bdbdbd`
+- 28G Smalls tier, on by default: 28G Smalls variants sit in their own 28G Smalls tier (with the LitFarms "Big value" tagline) instead of being grouped under Essential, Preferred, or Supreme. Turn **28G Smalls as a Tier** off in the **View Options** dropdown to put them back in their base tiers. Cart tier badges follow the same choice
 - Weight choices (28G, 28G Smalls, 3.5G) with live price, image, and stock updates
 - Detailed pricing by tier and weight
 - Stock status indicators with "In Stock" and "Out of Stock" states
@@ -30,54 +31,56 @@ This is an independent, unofficial project and is not affiliated with, endorsed 
 - Footer that always reaches the end of the page, even when the product list is short, with a **Back to top** button and an independence disclaimer
 
 ### Product Popup and COA
-- Product popup styled like the cart popup. It shows the image, name, tier tabs and weight choices, stock, a **Description** label above the description, a **Details** grid with 6 items in a 2x3 layout (strain type, total cannabinoids, tier, weight, availability, price per gram), the cannabinoid chart, and the add-to-cart button
+- Product popup styled like the cart popup. The product image sits on the left with its strain type badge. On the right are the tier tabs, the weight choices, and the price and stock row
+- Price and stock row: the price is the largest text in that area, with the **In Stock** or **Out of Stock** label and dot to its right. The label is green for in-stock items and red for out-of-stock items. On screens 420 px wide and narrower the price scales down a little so the stock label stays on the same line down to 360 px wide; on narrower screens the stock label wraps below the price
+- Tier tabs and weight choices: the tier tabs list only the tiers that are available for the product under the current filters (for example, **In Stock Only** hides out-of-stock tiers and weights). Under them, two or more weights are buttons, a single weight shows as a plain label (for example 28G under Essential), and no weight label is shown when 28G Smalls is the active tier because the tab already gives the weight. Each choice updates the price, stock state, image, and price per gram at once
+- Description and Details: a **Description** label sits above the description, and a **Details** grid lists only the facts that are not shown elsewhere: total cannabinoids from the COA and price per gram. Strain type, tier, weight, and stock state each appear once, on the image badge, the active tier tab, the weight choices, and the stock label beside the price
+- Cannabinoid Profile: a **Cannabinoid Profile** label sits above the chart panel, in line with the Description and Details labels. The panel shows the values read from the linked COA PDF: the tested cannabinoids as a ranked bar chart (highest at the top), all 11 tested cannabinoids (CBC, CBD, CBDA, CBDV, CBG, CBGA, CBN, Δ8-THC, Δ9-THC, THCA, THCV) with values reported as ND (not detected) at the bottom as 0%, and the lab name, detected count, and batch number at the top (for example `Badger Labs · 3/11 detected · Batch DEC1526A-POT`). The **View actual COA PDF** link sits on the right of the label row and opens the PDF in Google's PDF viewer (`docs.google.com/viewer`)
+- Footer: the **Add to Cart** button adds the selected variant to the local cart, with a note that checkout finishes on litfarms.com. For an out-of-stock item the button is disabled
+- Popup bars: on screens 821 px and wider, the top bar slides up out of view above the dark overlay when a popup opens and slides back down when it closes. The filter bar does the same on screens 941 px and wider, where it is pinned to the top. On narrower screens the bars are not pinned to the top, so they stay in place. The page behind an open popup does not scroll
 - Clicking a product thumbnail opens the same popup; clicking the image inside the popup opens the lightbox
 - On desktop, the product image stays centered vertically on the left while the popup content scrolls
-- Product names and cards do not link to the LitFarms website. The popup header has a **View on LitFarms** link next to the close button that opens the product page for the selected variant in a new tab
-- Cannabinoid profile graph in the popup. CBGA, CBDA, THCA, and other tested values are read from the linked COA PDF and shown as a ranked bar chart (highest at the top)
-- The 11 tested cannabinoids (CBC, CBD, CBDA, CBDV, CBG, CBGA, CBN, Δ8-THC, Δ9-THC, THCA, THCV) are all listed; values reported as ND (not detected) appear at the bottom as 0%
-- The lab name, detected count, and batch number at the top of the cannabinoid profile (for example `Badger Labs · 3/11 detected · Batch DEC1526A-POT`) are read from the COA PDF itself, not hardcoded
-- The **View actual COA PDF** link in the same header opens the PDF in Google's PDF viewer (`docs.google.com/viewer`)
+- The **View on LitFarms** link in the popup header, next to the close button, opens the product page for the selected variant in a new tab
 - If a COA cannot be read, the popup shows an "Unavailable" state with a **Try again** button
 
 ### Group Tiers
-- Group Tiers view, on by default, that separates products into Essential, Preferred, and Supreme accordion panels with product counts
-- The **Group Tiers** toggle sits directly before **In Stock Only** in the filter bar. Turn it off to see the flat product grid
+- Group Tiers view, on by default, that separates products into 28G Smalls, Essential, Preferred, and Supreme accordion panels with product counts. 28G Smalls is the first panel
+- **Group Tiers** sits in the **View Options** dropdown at the end of the filter bar. Turn it off there to see the flat product grid
 - Each panel header uses LitFarms-style seamless tiled monogram artwork (`assets/litfarms-monogram-tile.png`, a repeating quatrefoil lattice with L, I, and T monograms and a slow diagonal drift) at a darker strength than the top bar and footer, so the top bar and footer stand out more. A colored left bar marks the tier
-- The tier name sits in large italic display type on the left with its tagline below it (Everyday quality, Elevated selection, Top shelf). The product count and circular arrow button sit on the right. All text and buttons in each header are centered vertically
+- The tier name sits in large italic display type on the left with its tagline below it (Everyday quality, Elevated selection, Top shelf, Big value). The product count and circular arrow button sit on the right. All text and buttons in each header are centered vertically
 - The products of each tier sit inside the same panel below its header
 - Click a panel header to open or close it: the products slide down quickly when the panel opens and slide up and fade out when it closes (about 0.2 seconds). The arrow turns at the same time
 - Open and closed panels are saved in local storage, so they stay the same after a refresh
+- While a search is active, closed panels open so every matching product is visible. The saved open or closed choice comes back when the search is cleared
 - Combines with search, tier, strain type, weight, in-stock, and On Sale filters
-- Price sorts order products inside each section (lowest first or highest first); name and date sorts keep the grid order
+- Price sorts order products inside each section (lowest first or highest first) and also order the sections by price: High to Low puts the highest priced tier first, and Low to High puts the lowest priced tier first. Name and date sorts keep the section order (28G Smalls, Essential, Preferred, Supreme)
 
 ### Advanced Filtering
-- Filter bar order: search, tier, strain type, weight, sort, **Group Tiers**, **In Stock Only**, **On Sale Only**
+- Filter bar order: search, tier, strain type, weight, sort, **View Options**
 - Search products by name; the search box clears on a page refresh
-- Filter by tier (Essential, Preferred, Supreme), strain type (Sativa, Indica, Hybrid, Unknown Type), and weight (28G, 28G Smalls, 3.5G) with multi-select dropdowns, so several values can be combined
+- Filter by tier (Essential, Preferred, Supreme, 28G Smalls), strain type (Sativa, Indica, Hybrid, Unknown Type), and weight (28G, 28G Smalls, 3.5G) with multi-select dropdowns, so several values can be combined
+- When **28G Smalls as a Tier** is on, the tier filter also treats 28G Smalls as its own tier, so Tier = Essential leaves out 28G Smalls variants. Use Tier = 28G Smalls, or Weight = 28G Smalls with All Tiers, to see them
 - Sort by:
   - Name (A-Z, Z-A)
   - Date (Newest, Oldest)
   - Price (Low to High, High to Low)
-- Toggle between in-stock items and all items
-- **On Sale Only** toggle
-- **Group Tiers** toggle (on by default)
+- **View Options** dropdown with four switches: **Group Tiers** (on by default), **In Stock Only** (on by default), **On Sale Only** (off by default), and **28G Smalls as a Tier** (on by default). You can flip several switches in one visit. The trigger lights up when any switch differs from the default view
 - Dropdown text is centered vertically in every dropdown box
-- Left and Right arrow keys work on all single-choice dropdowns (sort, accent color, and product options). With the dropdown closed they pick the previous or next value right away; with the menu open they move the highlight. Multi-select dropdowns (tier, strain type, weight) ignore Left and Right and use Up and Down to move and Enter or Space to choose
+- Left and Right arrow keys work on all single-choice dropdowns (sort, accent color, and product options). With the dropdown closed they pick the previous or next value right away; with the menu open they move the highlight. Multi-select dropdowns (tier, strain type, weight) ignore Left and Right and use Up and Down to move and Enter or Space to choose. The View Options menu uses Up and Down to move, Enter or Space to switch an option, and Escape to close
 - Always-visible filter bar that stretches to the screen edges and keeps every control in one row whenever it fits:
-  - Wide screens (1230 px and up): all controls sit in one row, and the search box takes the leftover width
-  - 1001 to 1229 px: search and the four dropdowns on the first row, the three toggle buttons together on the second row
-  - Medium-small screens (821 to 1000 px): search on its own row, the four dropdowns in one row, and the three toggle buttons in one row
-  - Small screens (820 px and narrower): search on its own row, the four dropdowns in two rows of two, then Group Tiers and In Stock Only side by side, and On Sale Only on the last row
-- Back to top button on the filter bar. It animates in after you scroll past two rows of products and animates out when you return to the top. When the bar uses two rows, the button sits at the right side of the second row. On screens where the filter bar scrolls away (940 px and narrower), the button floats at the bottom right of the screen while it is shown
-- Saved filters from older versions switch Group Tiers on one time, then keep your own choice
+  - Wide screens (1001 px and up): search, the four filter dropdowns, and **View Options** sit in one row, and the search box takes the leftover width. The back-to-top button holds a slot at the right end
+  - 821 to 1000 px: search sits on its own row, and the four filter dropdowns and **View Options** share the next row. The back-to-top button sits at the right end down to 941 px; below that the bar scrolls away and the button floats at the bottom right
+  - Small screens (820 px and narrower): search on its own row, the four filter dropdowns in two rows of two, then **View Options** across the full width below them
+- Back to top button on the filter bar. It animates in after you scroll past two rows of products and animates out when you return to the top. On screens where the filter bar scrolls away (940 px and narrower), the button floats at the bottom right of the screen while it is shown
+- Saved filters from older versions switch Group Tiers and 28G Smalls as a Tier on, then keep your own choices
 - Direct add-to-cart with a local cart and checkout on litfarms.com
 
 ### Merchandise Page
 - Category tabs for Shop All, Tees, Hoodies, Outerwear, Headwear, and Accessories
 - Search, sorting, product options (color, size, style), variant-aware pricing, images, and stock
-- Product popup with image, name, options, product details (type, options, availability), price, stock, description with a **Description** label, add-to-cart button, and a **View on LitFarms** link in the popup header next to the close button
-- The same top bar as the flower page: the **Next Check in** timer checks the merchandise list on the shared schedule, and the settings gear opens the same Settings panel (appearance, performance mode, update frequency, Force Refresh Products, and notifications). There is no separate performance button on this page.
+- Product popup with the image, name, option selectors, price and stock row, **Description** label, and, when the product has a fixed option, a **Details** grid that lists fixed options only (for example Size: One size). Option selectors and the stock label are not repeated in Details
+- The popup footer has the **Add to Cart** button, and the popup header has a **View on LitFarms** link next to the close button
+- The same top bar as the flower page: the **Next Check in** timer checks the merchandise list on the shared schedule, and the settings gear opens the same Settings panel (appearance, performance mode, update frequency, Force Refresh Products, and notifications). There is no separate performance button on this page
 - Theme-matched dropdowns for sorting and product options. Left and Right arrow keys change the selected value
 - Category and sort order stay selected
 - Shared cart with checkout on litfarms.com
@@ -87,7 +90,7 @@ This is an independent, unofficial project and is not affiliated with, endorsed 
 - Real-time product monitoring
 - Customizable update frequency
 - Smart notification filtering:
-  - Multi-select tier filtering (Essential, Preferred, Supreme)
+  - Multi-select tier filtering (Essential, Preferred, Supreme, 28G Smalls). A 28G Smalls variant matches both the 28G Smalls tier and its base tier
   - Multi-select weight filtering (28G, 28G Smalls, 3.5G)
   - Specific product tracking
 - Notification types:
@@ -113,9 +116,9 @@ This is an independent, unofficial project and is not affiliated with, endorsed 
 - Dark storefront UI with a red accent by default and an optional blue accent
 - Settings for theme accent color, performance mode, update frequency, Force Refresh Products, notifications, and stock alerts
 - The **Save Settings** button saves and closes the panel
-- Subtle UI motion: card spotlight that follows the mouse, tinted card hover borders, a moving light line on the header, light sweep and lift on primary buttons, small lifts on tabs and chips, icon moves, drifting tile backgrounds, and the tier panel slide
+- Subtle UI motion: card spotlight that follows the mouse, tinted card hover borders, a moving light line on the header, light sweep and lift on primary buttons, small lifts on tabs and chips, icon moves, drifting tile backgrounds, the tier panel slide, and the top bar and filter bar slide when a popup opens or closes
 - Bouncy brand animation: only the **Lit Farms** words in the logo move. They spring in a short wave when you hover over the logo (Lit lifts, Farms dips) and spring back when the pointer leaves. The **Product Tracker** tag stays still, and its two words are the same white. Farms keeps its red accent through the animation. The bounce is off under reduced-motion and Performance Mode
-- **Performance mode** in Settings turns off hover effects, background motion, smooth scrolling, and page transitions on both pages. Functional loading spinners keep spinning
+- **Performance mode** in Settings turns off hover effects, background motion, smooth scrolling, popup and bar slide transitions, and page transitions on both pages. Functional loading spinners keep spinning
 - The next check is timed from the moment the last fetch finished, and that time is stored with the other settings. Settings, the countdown, and an open Settings panel also stay in sync across open tabs
 - Page changes between Flower and Merchandise use a swipe and fade transition in the direction of travel
 
@@ -125,11 +128,13 @@ This is an independent, unofficial project and is not affiliated with, endorsed 
 1. Serve this folder with any static file server, for example `python3 -m http.server 3000`
 2. Open `http://localhost:3000/index.html` for the flower page or `http://localhost:3000/merch.html` for the merchandise page. An internet connection is needed to load products, images, and COA PDFs from LitFarms
 3. Use the filters at the top to find specific products
-4. Click on a product image to open its popup and view details, the Description, the Details grid, the cannabinoid profile, and the COA link
+4. Click on a product image to open its popup and view the **Description**, the **Details** grid, the **Cannabinoid Profile** chart, and the COA PDF link
 5. Use the "Add to Cart" button on in-stock items to add them to your cart; checkout finishes on litfarms.com
 
 ### GitHub Pages
 This folder is ready to publish as a GitHub Pages site. All links and asset paths are relative, so the pages and local assets load from the `/litfarms-tracker/` subfolder. The empty `.nojekyll` file stops GitHub Pages from running Jekyll on the files.
+
+When you change `style.css`, `app.js`, `coa.js`, or `assets/litfarms-monogram-tile.png`, also change the `?v=3.3.0` version text on the links and scripts in `index.html` and `merch.html`, and on the tile URL in `style.css`. GitHub Pages caches files for 10 minutes, and the new version text makes browsers load the new files at once.
 
 To publish from a fork or a copy of this repository:
 1. Open the repository on GitHub and go to **Settings → Pages**
@@ -160,7 +165,7 @@ To publish from a fork or a copy of this repository:
 
 ### Customizing Notifications
 1. Open settings (gear icon)
-2. Select desired tiers (Essential, Preferred, Supreme, or All)
+2. Select desired tiers (Essential, Preferred, Supreme, 28G Smalls, or All)
 3. Select desired weights (28G, 28G Smalls, 3.5G, or All)
 4. Choose notification types:
    - New products
@@ -183,7 +188,7 @@ To publish from a fork or a copy of this repository:
 - Products and merchandise data come from Shopify public product JSON endpoints (`litfarms.com/products.json` and `litfarms.com/collections/lit-merchandise/products.json`). Each page checks its own list at the update frequency. A successful fetch stores its time with the cached data and schedules the next check from that moment, so cache times and the countdown stay in step
 - `coa.js` fetches the linked COA PDF when a product popup opens, extracts the tested cannabinoid values and the lab name in the browser (from the PDF letterhead, legal text, or form fields), and caches the parsed result in local storage. COA links are opened through `https://docs.google.com/viewer?url=<encoded PDF URL>&embedded=true`
 - Tile artwork: `assets/litfarms-monogram-tile.png` (747×750, transparent) is a seamless 3×3 lattice of quatrefoil cells with the L, I, and T monograms. It is used for the top bar (header), the Group Tiers headers, and the footer background, shown at 300×300 px. The drift layer overhangs the element by 320 px and shifts by exactly one tile width and height per loop, so the pattern tiles without seams and the loop restart is invisible. The loop takes 38 seconds on the top bar, 30 seconds on the Group Tiers headers, and 46 seconds on the footer
-- Group Tiers is on by default. The flower filter state, merchandise category and sort, settings, the shared next-check time, and open or closed Group Tiers panels are stored in local storage (`litFarmsSettingsV2`, `litFarmsFilterStateV2`, `litFarmsMerchFiltersV1`, `litFarmsNextCheckAt`, `litFarmsCollapsedTiersV1`, `virtualCart`) along with cached product and COA data. The search boxes (flower, merchandise, and the product list search inside Settings → Products) are not stored
+- Group Tiers and 28G Smalls as a Tier are on by default. The flower filter state (including both choices), merchandise category and sort, settings, the shared next-check time, and open or closed Group Tiers panels are stored in local storage (`litFarmsSettingsV2`, `litFarmsFilterStateV2`, `litFarmsMerchFiltersV1`, `litFarmsNextCheckAt`, `litFarmsCollapsedTiersV1`, `virtualCart`) along with cached product and COA data. The search boxes (flower, merchandise, and the product list search inside Settings → Products) are not stored
 - Custom dropdowns replace the native select popups: the open menu is placed before the active option is highlighted, so opening a dropdown never scrolls the page. Left and Right arrow keys change the value of single-choice dropdowns, even while they are closed
 - Real-time product monitoring with a configurable check interval (1 to 240 minutes)
 - Virtual cart system with checkout at `https://litfarms.com/cart/<variantId>:<quantity>,...`
@@ -209,38 +214,38 @@ The application is compatible with all modern browsers:
 ## Screenshots
 
 ### Flower Page
-![Default flower page with Group Tiers on, the tiled top bar, the compact timer, the one-row filter bar, and the darker tier panels](screenshots/flower-desktop.png)
+![Default flower page with Group Tiers on, the 28G Smalls panel first, the tiled top bar, the compact timer, the one-row filter bar with View Options, and the darker tier panels](screenshots/flower-desktop.png)
 
-![Flower page in grid view, with Group Tiers turned off](screenshots/flower-grid.png)
+![Flower page in grid view, with Group Tiers turned off in View Options](screenshots/flower-grid.png)
 
 ![Group Tiers view with the Essential panel collapsed and the Preferred products inside the Preferred panel](screenshots/flower-grouped-collapsed.png)
 
 ![Open strain type dropdown with Sativa and Hybrid selected and centered dropdown text](screenshots/flower-dropdown.png)
 
 ### Product Popup and COA
-![Banana Cream Pie popup with the Description label, 6-item Details grid, View on LitFarms header link, COA PDF link, lab status line, cannabinoid chart, and centered image](screenshots/flower-details.png)
+![Banana Cream Pie popup with the 28G Smalls tier tab, price and In Stock row, Description label, Details grid with total cannabinoids and price per gram, View on LitFarms header link, Cannabinoid Profile label above the chart panel, COA PDF link, and centered image](screenshots/flower-details.png)
 
-![Popup scrolled halfway with the product image still centered on the left](screenshots/flower-popup-mid.png)
+![Popup scrolled down with the product image still centered on the left](screenshots/flower-popup-mid.png)
 
-![Apple Mochi popup with Preferred and Supreme tier tabs, the View on LitFarms link, and the cannabinoid chart](screenshots/flower-popup-tiers.png)
+![Bear Force One popup with Essential, Preferred, Supreme, and 28G Smalls tier tabs, 28G and 3.5G weight choices (shown with In Stock Only off), the View on LitFarms link, and the cannabinoid chart](screenshots/flower-popup-tiers.png)
 
 ![Footer at the end of the page with the tiled monogram background, Back to top button, and the independence disclaimer](screenshots/flower-footer.png)
 
 ### Mobile
-![Default flower page on mobile with the tiled top bar and stacked filter bar](screenshots/flower-mobile.png)
+![Default flower page on mobile with the tiled top bar, stacked filter bar, and 28G Smalls first](screenshots/flower-mobile.png)
 
 ![Mobile filter bar with the strain type dropdown open](screenshots/flower-mobile-filters.png)
 
 ![Group Tiers panels on mobile with the Essential panel collapsed and the Preferred panel open](screenshots/flower-mobile-grouped.png)
 
-![Product popup on mobile with the compact thumbnail, Description label, Details grid, and chart](screenshots/flower-mobile-popup.png)
+![Product popup on mobile with the compact thumbnail, 28G Smalls tier tab, price and In Stock row, Description label, Details grid, and Cannabinoid Profile panel](screenshots/flower-mobile-popup.png)
 
-![Cart popup on mobile](screenshots/flower-mobile-cart.png)
+![Cart popup on mobile with the 28G Smalls tier badge](screenshots/flower-mobile-cart.png)
 
 ### Merchandise Page
 ![Merchandise page with the same timer and settings gear in the top bar and the filter bar](screenshots/merch-desktop.png)
 
-![Merchandise product popup with the Description label, Details, and the View on LitFarms link](screenshots/merch-popup.png)
+![Merchandise product popup with the option selector, price and In Stock row, Description label, fixed option in Details, and the View on LitFarms link](screenshots/merch-popup.png)
 
 ![Merchandise page on mobile](screenshots/merch-mobile.png)
 

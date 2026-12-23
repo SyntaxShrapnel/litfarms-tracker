@@ -20,11 +20,13 @@
   --accent-softer: rgba(229, 9, 20, 0.07);
   --accent-glow: rgba(229, 9, 20, 0.28);
   --coa-bar-end: #ff7a1a;
-  /* Tier label colors: Preferred and Supreme match litfarms.com. Essential gray is our pick
-     because LitFarms' own Essential badge defaults to white. Strain colors match litfarms.com. */
+  /* Tier label colors: Preferred, Supreme, and 28G Smalls match the tier links at litfarms.com.
+     Essential gray is our pick because LitFarms' own Essential badge defaults to white.
+     Strain colors match litfarms.com. */
   --tier-essential: #bdbdbd;
   --tier-preferred: #0057ff;
   --tier-supreme: #ed1c24;
+  --tier-smalls: #5865f2;
   --strain-sativa: #ff8a00;
   --strain-indica: #d7c8ff;
   --strain-hybrid: #a8e600;
@@ -68,6 +70,8 @@ html {
   scroll-behavior: smooth;
   -webkit-text-size-adjust: 100%;
   overflow-x: clip;
+  /* Keep the scrollbar gutter reserved when a modal removes the scrollbar, so the page does not jump sideways. */
+  scrollbar-gutter: stable;
 }
 
 body {
@@ -88,7 +92,9 @@ body {
   overflow-x: clip;
 }
 
-body.modal-open {
+/* The scroll lock sits on the root element. An overflow lock on body would make body the
+   scroll container and break the sticky top bar and filter bar while a popup is open. */
+html.modal-open {
   overflow: hidden;
 }
 
@@ -143,7 +149,7 @@ a {
   /* Overhang one full tile plus 20px so the drifting layer always covers the header. */
   inset: calc(var(--tile-size) * -1 - 20px);
   z-index: 0;
-  background: url("assets/litfarms-monogram-tile.png") repeat 0 0;
+  background: url("assets/litfarms-monogram-tile.png?v=3.3.0") repeat 0 0;
   background-size: var(--tile-size) var(--tile-size);
   opacity: 0.6;
   pointer-events: none;
@@ -486,6 +492,34 @@ a {
   transition: border-color var(--transition);
 }
 
+/* While pinned to the top, the top bar (from 821px) and the filter bar (from 941px)
+   slide up out of view above the dark overlay when a modal opens, then slide back
+   down when it closes. app.js measures the lift distance so each bar always clears
+   the screen, whatever its height or the scroll position. */
+@media (min-width: 821px) {
+  .site-header {
+    transition: transform 320ms cubic-bezier(0.33, 1, 0.68, 1);
+  }
+
+  html.modal-open .site-header {
+    z-index: 1001;
+    pointer-events: none;
+    transform: translateY(calc(-1 * var(--modal-header-lift, 100px)));
+  }
+}
+
+@media (min-width: 941px) {
+  .filters-container {
+    transition: border-color var(--transition), transform 320ms cubic-bezier(0.33, 1, 0.68, 1);
+  }
+
+  html.modal-open .filters-container {
+    z-index: 1001;
+    pointer-events: none;
+    transform: translateY(calc(-1 * var(--modal-filters-lift, 220px)));
+  }
+}
+
 .filters {
   position: relative;
   display: flex;
@@ -493,21 +527,6 @@ a {
   align-items: center;
   gap: 8px 5px;
   width: 100%;
-}
-
-/* The toggle buttons and the filter bar back-to-top button stay together and wrap as one
-   tidy row when space runs out. */
-.filter-toggles {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 5px;
-}
-
-/* Set by script when the toggles sit on their own row, so that row spans the bar
-   and the back-to-top button stays at the far right. */
-.filter-toggles.is-own-row {
-  flex: 1 1 100%;
 }
 
 .search-box {
@@ -911,46 +930,57 @@ a {
   height: 14px;
 }
 
-.filter-toggle-btn {
-  height: 38px;
-  padding: 0 9px;
-  display: inline-flex;
+/* View Options dropdown: one trigger for Group Tiers, In Stock Only, On Sale Only,
+   and the 28G Smalls tier switch. */
+.view-options-menu {
+  min-width: 224px;
+}
+
+.view-options-divider {
+  height: 1px;
+  margin: 5px 4px;
+  background: #242424;
+}
+
+.view-options-option {
+  width: 100%;
+  display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 5px;
-  background: var(--bg-input);
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  color: #a4a4a4;
-  font-size: 10.5px;
-  font-weight: 800;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  gap: 9px;
+  padding: 8px 9px;
+  background: none;
+  border: none;
+  border-radius: 5px;
+  color: #cfcfcf;
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0.01em;
+  text-align: left;
   white-space: nowrap;
   cursor: pointer;
-  transition: border-color var(--transition), background var(--transition), color var(--transition), box-shadow var(--transition);
+  outline: none;
+  transition: background var(--transition), color var(--transition);
 }
 
-.filter-toggle-btn svg {
-  width: 13px;
-  height: 13px;
-  flex-shrink: 0;
-}
-
-.filter-toggle-btn:hover {
-  border-color: #444;
+.view-options-option:hover,
+.view-options-option:focus-visible {
+  background: #1d1d1d;
   color: #fff;
 }
 
-.filter-toggle-btn.active {
+.view-options-option[aria-checked="true"] {
   color: #fff;
+}
+
+.view-options-option[aria-checked="true"] .custom-select-check {
+  background: var(--accent);
   border-color: var(--accent);
-  background: var(--accent-soft);
-  box-shadow: inset 0 0 0 1px var(--accent-soft);
 }
 
-.filter-toggle-btn.active svg {
-  color: var(--accent-hover);
+.view-options-option[aria-checked="true"] .custom-select-check::after {
+  transform: rotate(-45deg) translateY(-1px) scale(1);
 }
 
 /* Back to top button at the right end of the filter bar. It keeps its slot in the
@@ -1217,24 +1247,25 @@ a {
 /* Tier tabs (flower) */
 .tier-tabs {
   display: flex;
-  gap: 4px;
-  margin-bottom: 9px;
+  flex-wrap: wrap;
+  gap: calc(4 * var(--pm, 1px));
+  margin-bottom: calc(9 * var(--pm, 1px));
 }
 
 .tier-tab {
-  flex: 1;
+  flex: 1 0 auto;
   min-width: 0;
-  padding: 5px 3px;
+  padding: calc(5 * var(--pm, 1px)) calc(3 * var(--pm, 1px));
   background: #111;
   border: 1px solid #272727;
-  border-radius: 4px;
+  border-radius: calc(4 * var(--pm, 1px));
   color: #8d8d8d;
   color: color-mix(in srgb, var(--tier-color, #9a9a9a) 42%, #9a9a9a);
   border-color: color-mix(in srgb, var(--tier-color, #8a8a8a) 46%, #262626);
   font-family: var(--font-display);
   font-style: italic;
   font-weight: 800;
-  font-size: 12px;
+  font-size: calc(12 * var(--pm, 1px));
   line-height: 1.1;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -1249,6 +1280,7 @@ a {
 .tier-tab[data-tier="Essential"] { --tier-color: var(--tier-essential); }
 .tier-tab[data-tier="Preferred"] { --tier-color: var(--tier-preferred); }
 .tier-tab[data-tier="Supreme"] { --tier-color: var(--tier-supreme); }
+.tier-tab[data-tier="28G Smalls"] { --tier-color: var(--tier-smalls); }
 
 .tier-tab:hover {
   color: #fff;
@@ -1285,6 +1317,7 @@ a {
 .tier-group[data-tier="Essential"] { --tier-color: var(--tier-essential); }
 .tier-group[data-tier="Preferred"] { --tier-color: var(--tier-preferred); }
 .tier-group[data-tier="Supreme"] { --tier-color: var(--tier-supreme); }
+.tier-group[data-tier="28G Smalls"] { --tier-color: var(--tier-smalls); }
 
 .tier-group-header {
   --mx: -999px;
@@ -1313,7 +1346,7 @@ a {
   /* Overhang one full tile plus 20px so the drifting layer always covers the header. */
   inset: calc(var(--tile-size) * -1 - 20px);
   z-index: 0;
-  background: url("assets/litfarms-monogram-tile.png") repeat 0 0;
+  background: url("assets/litfarms-monogram-tile.png?v=3.3.0") repeat 0 0;
   background-size: var(--tile-size) var(--tile-size);
   /* Darker than the 0.6 top bar and footer tiles, so those stand out more. */
   opacity: 0.44;
@@ -1468,20 +1501,20 @@ a {
 .option-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
-  margin-bottom: 9px;
+  gap: calc(6 * var(--pm, 1px));
+  margin-bottom: calc(9 * var(--pm, 1px));
 }
 
 .option-field {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: calc(3 * var(--pm, 1px));
   min-width: 0;
 }
 
 .option-label {
   color: #7e7e7e;
-  font-size: 8.5px;
+  font-size: calc(8.5 * var(--pm, 1px));
   font-weight: 800;
   letter-spacing: 0.09em;
   text-transform: uppercase;
@@ -1525,14 +1558,14 @@ a {
 }
 
 .custom-select-trigger--option {
-  height: 29px;
-  padding: 0 6px 0 7px;
-  gap: 4px;
+  height: calc(29 * var(--pm, 1px));
+  padding: 0 calc(6 * var(--pm, 1px)) 0 calc(7 * var(--pm, 1px));
+  gap: calc(4 * var(--pm, 1px));
   background: #111;
   border-color: #282828;
-  border-radius: 4px;
+  border-radius: calc(4 * var(--pm, 1px));
   color: #ededed;
-  font-size: 11px;
+  font-size: calc(11 * var(--pm, 1px));
   font-weight: 600;
 }
 
@@ -1547,8 +1580,8 @@ a {
 }
 
 .custom-select--option .custom-select-chevron {
-  width: 10px;
-  height: 10px;
+  width: calc(10 * var(--pm, 1px));
+  height: calc(10 * var(--pm, 1px));
   color: #999;
 }
 
@@ -1556,17 +1589,17 @@ a {
 .weight-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
-  margin-bottom: 9px;
+  gap: calc(4 * var(--pm, 1px));
+  margin-bottom: calc(9 * var(--pm, 1px));
 }
 
 .weight-chip {
-  padding: 4px 7px;
+  padding: calc(4 * var(--pm, 1px)) calc(7 * var(--pm, 1px));
   background: #111;
   border: 1px solid #282828;
-  border-radius: 4px;
+  border-radius: calc(4 * var(--pm, 1px));
   color: #a4a4a4;
-  font-size: 9.5px;
+  font-size: calc(9.5 * var(--pm, 1px));
   font-weight: 800;
   line-height: 1.15;
   letter-spacing: 0.045em;
@@ -1585,6 +1618,11 @@ a {
   background: #f2f2f2;
   border-color: #f2f2f2;
   color: #070707;
+}
+
+/* A tier with only one weight shows a plain label instead of a button. */
+.weight-chip.is-static {
+  cursor: default;
 }
 
 .price-line {
@@ -1616,7 +1654,7 @@ a {
 
 .compare-price {
   color: #7b7b7b;
-  font-size: 12px;
+  font-size: calc(12 * var(--pm, 1px));
   font-weight: 500;
   text-decoration: line-through;
   font-variant-numeric: tabular-nums;
@@ -1640,10 +1678,10 @@ a {
 .stock-state {
   display: flex;
   align-items: center;
-  gap: 6px;
-  margin-bottom: 9px;
+  gap: calc(6 * var(--pm, 1px));
+  margin-bottom: calc(9 * var(--pm, 1px));
   color: var(--success);
-  font-size: 9.5px;
+  font-size: calc(9.5 * var(--pm, 1px));
   font-weight: 800;
   letter-spacing: 0.085em;
   line-height: 1.2;
@@ -1651,8 +1689,8 @@ a {
 }
 
 .stock-dot {
-  width: 6px;
-  height: 6px;
+  width: calc(6 * var(--pm, 1px));
+  height: calc(6 * var(--pm, 1px));
   border-radius: 50%;
   background: currentColor;
   box-shadow: 0 0 6px currentColor;
@@ -1775,15 +1813,15 @@ a {
 }
 
 .product-description {
-  margin-top: 8px;
+  margin-top: calc(8 * var(--pm, 1px));
   max-height: 230px;
-  padding: 10px 11px;
+  padding: calc(10 * var(--pm, 1px)) calc(11 * var(--pm, 1px));
   overflow-y: auto;
   background: #080808;
   border: 1px solid #1e1e1e;
-  border-radius: 5px;
+  border-radius: calc(5 * var(--pm, 1px));
   color: #c6c6c6;
-  font-size: 12px;
+  font-size: calc(12 * var(--pm, 1px));
   line-height: 1.58;
   scrollbar-width: thin;
   scrollbar-color: #383838 transparent;
@@ -1791,7 +1829,7 @@ a {
 }
 
 .product-description p {
-  margin: 0 0 8px;
+  margin: 0 0 calc(8 * var(--pm, 1px));
 }
 
 .product-description p:last-child {
@@ -1800,8 +1838,8 @@ a {
 
 .product-description ul,
 .product-description ol {
-  margin: 0 0 8px;
-  padding-left: 18px;
+  margin: 0 0 calc(8 * var(--pm, 1px));
+  padding-left: calc(18 * var(--pm, 1px));
 }
 
 .product-description strong,
@@ -1979,9 +2017,9 @@ a {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: calc(12 * var(--pm, 1px));
   flex-shrink: 0;
-  padding: 16px 20px 14px;
+  padding: calc(16 * var(--pm, 1px)) calc(20 * var(--pm, 1px)) calc(14 * var(--pm, 1px));
   border-bottom: 1px solid #1d1d1d;
 }
 
@@ -1991,27 +2029,35 @@ a {
   font-family: var(--font-display);
   font-style: italic;
   font-weight: 800;
-  font-size: 27px;
+  font-size: calc(27 * var(--pm, 1px));
   line-height: 1;
   letter-spacing: 0.025em;
   text-transform: uppercase;
 }
 
 .close-modal {
-  width: 32px;
-  height: 32px;
+  width: calc(32 * var(--pm, 1px));
+  height: calc(32 * var(--pm, 1px));
   padding: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  flex-shrink: 0;
   background: none;
   border: none;
-  border-radius: 6px;
+  border-radius: calc(6 * var(--pm, 1px));
   color: #8f8f8f;
-  font-size: 26px;
   line-height: 1;
   cursor: pointer;
   transition: background var(--transition), color var(--transition);
+}
+
+/* SVG icon: the X stays exactly in the center of the button while it rotates on hover. */
+.close-modal svg {
+  width: calc(16 * var(--pm, 1px));
+  height: calc(16 * var(--pm, 1px));
+  display: block;
+  pointer-events: none;
 }
 
 .close-modal:hover {
@@ -2022,7 +2068,7 @@ a {
 .modal-content {
   flex: 1;
   overflow-y: auto;
-  padding: 18px 20px;
+  padding: calc(18 * var(--pm, 1px)) calc(20 * var(--pm, 1px));
   scrollbar-width: thin;
   scrollbar-color: #353535 transparent;
 }
@@ -2039,9 +2085,9 @@ a {
 .modal-footer {
   display: flex;
   justify-content: flex-end;
-  gap: 10px;
+  gap: calc(10 * var(--pm, 1px));
   flex-shrink: 0;
-  padding: 14px 20px;
+  padding: calc(14 * var(--pm, 1px)) calc(20 * var(--pm, 1px));
   border-top: 1px solid #1d1d1d;
   background: #0a0a0a;
 }
@@ -2683,9 +2729,14 @@ select.settings-input {
   --tier-color: var(--tier-supreme);
 }
 
+.cart-tier-badge.tier-28g-smalls {
+  --tier-color: var(--tier-smalls);
+}
+
 .cart-tier-badge.tier-essential,
 .cart-tier-badge.tier-preferred,
-.cart-tier-badge.tier-supreme {
+.cart-tier-badge.tier-supreme,
+.cart-tier-badge.tier-28g-smalls {
   border-color: color-mix(in srgb, var(--tier-color) 78%, #2a2a2a);
   color: color-mix(in srgb, var(--tier-color) 34%, #ffffff);
 }
@@ -2790,7 +2841,7 @@ select.settings-input {
   align-items: baseline;
   justify-content: space-between;
   color: #999;
-  font-size: 10.5px;
+  font-size: calc(10.5 * var(--pm, 1px));
   font-weight: 800;
   letter-spacing: 0.1em;
   text-transform: uppercase;
@@ -2798,7 +2849,7 @@ select.settings-input {
 
 .cart-total {
   color: #fff;
-  font-size: 20px;
+  font-size: calc(20 * var(--pm, 1px));
   font-weight: 800;
   letter-spacing: -0.015em;
   text-transform: none;
@@ -2807,12 +2858,12 @@ select.settings-input {
 
 .checkout-button {
   width: 100%;
-  padding: 12px 16px;
+  padding: calc(12 * var(--pm, 1px)) calc(16 * var(--pm, 1px));
   background: var(--accent);
   border: none;
-  border-radius: 5px;
+  border-radius: calc(5 * var(--pm, 1px));
   color: #fff;
-  font-size: 11px;
+  font-size: calc(11 * var(--pm, 1px));
   font-weight: 800;
   letter-spacing: 0.09em;
   text-transform: uppercase;
@@ -2832,7 +2883,7 @@ select.settings-input {
 .cart-note {
   margin: 0;
   color: #777;
-  font-size: 10px;
+  font-size: calc(10 * var(--pm, 1px));
   text-align: center;
 }
 
@@ -2840,14 +2891,20 @@ select.settings-input {
    Product popup
    ========================================================================== */
 
+/* --pm is a fluid scale unit for the product popup. It is 1px up to about 1600px wide,
+   then it grows with the viewport, so the popup stays proportional on large monitors.
+   Other modals keep the 1px fallback and do not change. */
 .product-modal-content {
-  max-width: 720px;
+  --pm: clamp(1px, calc(0.2px + 0.03vw + 0.035vh), 1.75px);
+  max-width: calc(720 * var(--pm));
+  max-height: 92vh;
+  max-height: 92dvh;
 }
 
 .product-modal-header-actions {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: calc(8 * var(--pm, 1px));
   flex-shrink: 0;
   margin-left: auto;
 }
@@ -2859,14 +2916,14 @@ select.settings-input {
 .product-modal-site-link {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  padding: 6px 10px;
+  gap: calc(5 * var(--pm, 1px));
+  padding: calc(6 * var(--pm, 1px)) calc(10 * var(--pm, 1px));
   background: #101010;
   border: 1px solid #2e2e2e;
-  border-radius: 5px;
+  border-radius: calc(5 * var(--pm, 1px));
   color: #ececec;
   font-family: var(--font-body);
-  font-size: 9px;
+  font-size: calc(9 * var(--pm, 1px));
   font-weight: 800;
   line-height: 1.15;
   letter-spacing: 0.085em;
@@ -2877,8 +2934,8 @@ select.settings-input {
 }
 
 .product-modal-site-link svg {
-  width: 11px;
-  height: 11px;
+  width: calc(11 * var(--pm, 1px));
+  height: calc(11 * var(--pm, 1px));
   flex-shrink: 0;
   transition: transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
@@ -2900,8 +2957,8 @@ select.settings-input {
     "media controls"
     "media details";
   grid-template-rows: auto 1fr;
-  column-gap: 18px;
-  row-gap: 12px;
+  column-gap: calc(18 * var(--pm, 1px));
+  row-gap: calc(12 * var(--pm, 1px));
   align-items: start;
 }
 
@@ -2918,7 +2975,7 @@ select.settings-input {
   aspect-ratio: 1 / 1;
   background: #070707;
   border: 1px solid #1c1c1c;
-  border-radius: 8px;
+  border-radius: calc(8 * var(--pm, 1px));
   overflow: hidden;
 }
 
@@ -2930,11 +2987,28 @@ select.settings-input {
   cursor: zoom-in;
 }
 
+.product-modal-media .card-badge {
+  top: calc(10 * var(--pm, 1px));
+  left: calc(10 * var(--pm, 1px));
+  max-width: calc(100% - 20 * var(--pm, 1px));
+  padding: calc(4 * var(--pm, 1px)) calc(7 * var(--pm, 1px));
+  border-radius: calc(4 * var(--pm, 1px));
+  font-size: calc(9.5 * var(--pm, 1px));
+}
+
+.product-modal-media .sale-flag {
+  top: calc(10 * var(--pm, 1px));
+  right: calc(10 * var(--pm, 1px));
+  padding: calc(4 * var(--pm, 1px)) calc(6 * var(--pm, 1px));
+  border-radius: calc(3 * var(--pm, 1px));
+  font-size: calc(9 * var(--pm, 1px));
+}
+
 .product-modal-controls {
   grid-area: controls;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: calc(10 * var(--pm, 1px));
   min-width: 0;
 }
 
@@ -2942,77 +3016,85 @@ select.settings-input {
   grid-area: details;
   display: flex;
   flex-direction: column;
-  gap: 12px;
+  gap: calc(12 * var(--pm, 1px));
   min-width: 0;
 }
 
 .product-modal-controls .tier-tabs {
   margin-bottom: 0;
-  gap: 5px;
+  gap: calc(5 * var(--pm, 1px));
 }
 
 .product-modal-controls .tier-tab {
-  padding: 7px 5px;
-  font-size: 13px;
+  padding: calc(7 * var(--pm, 1px)) calc(5 * var(--pm, 1px));
+  font-size: calc(13 * var(--pm, 1px));
 }
 
 .product-modal-controls .weight-chips {
   margin-bottom: 0;
-  gap: 5px;
+  gap: calc(5 * var(--pm, 1px));
 }
 
 .product-modal-controls .weight-chip {
-  padding: 6px 9px;
-  font-size: 10.5px;
+  padding: calc(6 * var(--pm, 1px)) calc(9 * var(--pm, 1px));
+  font-size: calc(10.5 * var(--pm, 1px));
 }
 
 .product-modal-controls .option-grid {
   margin-bottom: 0;
-  gap: 8px;
+  gap: calc(8 * var(--pm, 1px));
 }
 
 .product-modal-controls .option-label {
-  font-size: 9px;
+  font-size: calc(9 * var(--pm, 1px));
 }
 
 .product-modal-controls .custom-select-trigger--option {
-  height: 34px;
-  padding: 0 9px 0 10px;
+  height: calc(34 * var(--pm, 1px));
+  padding: 0 calc(9 * var(--pm, 1px)) 0 calc(10 * var(--pm, 1px));
   background: #0d0d0d;
   border-color: #2e2e2e;
-  font-size: 12px;
+  font-size: calc(12 * var(--pm, 1px));
 }
 
 .product-modal-controls .custom-select-chevron {
-  width: 12px;
-  height: 12px;
+  width: calc(12 * var(--pm, 1px));
+  height: calc(12 * var(--pm, 1px));
 }
 
 .product-modal-controls .stock-state {
   margin-bottom: 0;
 }
 
+.product-modal-controls .stock-state.is-out {
+  color: var(--danger);
+}
+
+.product-modal-controls .stock-state.is-unavailable {
+  color: var(--text-muted);
+}
+
 .product-modal-description {
   margin-top: 0;
   max-height: none;
-  padding: 11px 12px;
+  padding: calc(11 * var(--pm, 1px)) calc(12 * var(--pm, 1px));
   overflow: visible;
-  font-size: 12.5px;
+  font-size: calc(12.5 * var(--pm, 1px));
 }
 
 .product-description-block {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: calc(7 * var(--pm, 1px));
 }
 
 .coa-pdf-link {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: calc(4 * var(--pm, 1px));
   color: #dcdcdc;
   font-family: var(--font-body);
-  font-size: 9px;
+  font-size: calc(9 * var(--pm, 1px));
   font-weight: 800;
   line-height: 1.2;
   letter-spacing: 0.08em;
@@ -3025,8 +3107,8 @@ select.settings-input {
 }
 
 .coa-pdf-link svg {
-  width: 11px;
-  height: 11px;
+  width: calc(11 * var(--pm, 1px));
+  height: calc(11 * var(--pm, 1px));
   flex-shrink: 0;
   transition: transform 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
@@ -3047,7 +3129,7 @@ select.settings-input {
   font-family: var(--font-display);
   font-style: italic;
   font-weight: 800;
-  font-size: 16px;
+  font-size: calc(16 * var(--pm, 1px));
   line-height: 1;
   letter-spacing: 0.05em;
   text-transform: uppercase;
@@ -3056,7 +3138,7 @@ select.settings-input {
 .product-facts {
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: calc(7 * var(--pm, 1px));
 }
 
 .product-facts-grid {
@@ -3066,22 +3148,22 @@ select.settings-input {
   margin: 0;
   background: #1a1a1a;
   border: 1px solid #1e1e1e;
-  border-radius: 6px;
+  border-radius: calc(6 * var(--pm, 1px));
   overflow: hidden;
 }
 
 .product-fact {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: calc(2 * var(--pm, 1px));
   min-width: 0;
-  padding: 8px 10px;
+  padding: calc(8 * var(--pm, 1px)) calc(10 * var(--pm, 1px));
   background: #080808;
 }
 
 .product-fact dt {
   color: #848484;
-  font-size: 8.5px;
+  font-size: calc(8.5 * var(--pm, 1px));
   font-weight: 800;
   line-height: 1.2;
   letter-spacing: 0.09em;
@@ -3091,7 +3173,7 @@ select.settings-input {
 .product-fact dd {
   margin: 0;
   color: #f1f1f1;
-  font-size: 11.5px;
+  font-size: calc(11.5 * var(--pm, 1px));
   font-weight: 700;
   line-height: 1.35;
   overflow-wrap: anywhere;
@@ -3106,38 +3188,38 @@ select.settings-input {
   grid-column: 1 / -1;
 }
 
-/* COA cannabinoid chart */
-.coa-panel {
+/* COA cannabinoid chart: the section label sits above the panel, like Description and Details. */
+.coa-section {
   display: flex;
   flex-direction: column;
-  gap: 9px;
-  padding: 11px 12px 12px;
-  background: #080808;
-  border: 1px solid #1e1e1e;
-  border-radius: 6px;
+  gap: calc(7 * var(--pm, 1px));
 }
 
-.coa-panel-head {
+.coa-section-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  flex-wrap: wrap;
+  gap: calc(4 * var(--pm, 1px)) calc(10 * var(--pm, 1px));
 }
 
-.coa-panel-title {
-  font-size: 14px;
+.coa-panel {
+  padding: calc(11 * var(--pm, 1px)) calc(12 * var(--pm, 1px)) calc(12 * var(--pm, 1px));
+  background: #080808;
+  border: 1px solid #1e1e1e;
+  border-radius: calc(6 * var(--pm, 1px));
 }
 
 .coa-panel-body {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: calc(8 * var(--pm, 1px));
 }
 
 .coa-panel-status {
   margin: 0;
   color: #8e8e8e;
-  font-size: 9.5px;
+  font-size: calc(9.5 * var(--pm, 1px));
   font-weight: 800;
   line-height: 1.45;
   letter-spacing: 0.06em;
@@ -3156,15 +3238,15 @@ select.settings-input {
 .coa-loading {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 3px 0;
+  gap: calc(8 * var(--pm, 1px));
+  padding: calc(3 * var(--pm, 1px)) 0;
   color: #979797;
-  font-size: 11px;
+  font-size: calc(11 * var(--pm, 1px));
 }
 
 .coa-spinner {
-  width: 13px;
-  height: 13px;
+  width: calc(13 * var(--pm, 1px));
+  height: calc(13 * var(--pm, 1px));
   flex-shrink: 0;
   border: 2px solid #2a2a2a;
   border-top-color: var(--accent);
@@ -3180,19 +3262,19 @@ select.settings-input {
   margin: 0;
   padding: 2px 0;
   color: #8f8f8f;
-  font-size: 11px;
+  font-size: calc(11 * var(--pm, 1px));
   line-height: 1.45;
 }
 
 .coa-retry {
-  margin-left: 8px;
-  padding: 4px 9px;
+  margin-left: calc(8 * var(--pm, 1px));
+  padding: calc(4 * var(--pm, 1px)) calc(9 * var(--pm, 1px));
   background: #141414;
   border: 1px solid #333;
-  border-radius: 5px;
+  border-radius: calc(5 * var(--pm, 1px));
   color: #fff;
   font-family: inherit;
-  font-size: 9px;
+  font-size: calc(9 * var(--pm, 1px));
   font-weight: 800;
   letter-spacing: 0.08em;
   text-transform: uppercase;
@@ -3209,20 +3291,20 @@ select.settings-input {
 .coa-chart {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: calc(6 * var(--pm, 1px));
 }
 
 .coa-chart-row,
 .coa-chart-axis {
   display: grid;
-  grid-template-columns: 58px minmax(0, 1fr) 58px;
+  grid-template-columns: calc(58 * var(--pm, 1px)) minmax(0, 1fr) calc(58 * var(--pm, 1px));
   align-items: center;
-  column-gap: 8px;
+  column-gap: calc(8 * var(--pm, 1px));
 }
 
 .coa-chart-name {
   color: #e9e9e9;
-  font-size: 10px;
+  font-size: calc(10 * var(--pm, 1px));
   font-weight: 800;
   letter-spacing: 0.03em;
   white-space: nowrap;
@@ -3232,10 +3314,10 @@ select.settings-input {
 
 .coa-chart-track {
   position: relative;
-  height: 14px;
+  height: calc(14 * var(--pm, 1px));
   background: #101010;
   border: 1px solid #1e1e1e;
-  border-radius: 4px;
+  border-radius: calc(4 * var(--pm, 1px));
   overflow: hidden;
 }
 
@@ -3250,7 +3332,7 @@ select.settings-input {
 
 .coa-chart-value {
   color: #fff;
-  font-size: 10px;
+  font-size: calc(10 * var(--pm, 1px));
   font-weight: 800;
   font-variant-numeric: tabular-nums;
   text-align: right;
@@ -3270,19 +3352,19 @@ select.settings-input {
 }
 
 .coa-chart-axis {
-  height: 12px;
+  height: calc(12 * var(--pm, 1px));
 }
 
 .coa-axis-scale {
   position: relative;
-  height: 12px;
+  height: calc(12 * var(--pm, 1px));
 }
 
 .coa-axis-tick {
   position: absolute;
   top: 0;
   color: #7f7f7f;
-  font-size: 8.5px;
+  font-size: calc(8.5 * var(--pm, 1px));
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   line-height: 1;
@@ -3301,17 +3383,34 @@ select.settings-input {
 .product-modal-footer {
   flex-direction: column;
   align-items: stretch;
-  gap: 9px;
+  gap: calc(9 * var(--pm, 1px));
 }
 
 .product-modal-price-row {
-  align-items: center;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: calc(4 * var(--pm, 1px)) calc(12 * var(--pm, 1px));
+  margin-top: calc(2 * var(--pm, 1px));
 }
 
 .product-modal-price-wrap {
   display: inline-flex;
   align-items: baseline;
-  gap: 7px;
+  flex-wrap: wrap;
+  gap: calc(7 * var(--pm, 1px));
+}
+
+/* The price is the largest label in the controls area, so it stands out from the
+   stock text and the weight choices near it. */
+.product-modal-price-row .product-modal-price {
+  font-size: calc(28 * var(--pm, 1px));
+  line-height: 1;
+  letter-spacing: -0.02em;
+}
+
+.product-modal-price-row .compare-price {
+  font-size: calc(12.5 * var(--pm, 1px));
 }
 
 .checkout-button.product-modal-add {
@@ -3378,6 +3477,13 @@ select.settings-input {
   line-height: 1;
   cursor: pointer;
   transition: border-color var(--transition), color var(--transition);
+}
+
+.lightbox-close svg {
+  width: 22px;
+  height: 22px;
+  display: block;
+  pointer-events: none;
 }
 
 .lightbox-close:hover {
@@ -3502,7 +3608,7 @@ select.settings-input {
 }
 
 @media (max-width: 1000px) {
-  /* The search box takes its own row, so the four dropdowns and the three toggles each get a full row. */
+  /* The search box takes its own row, so the dropdowns sit together on the next row. */
   .filters .search-box {
     flex-basis: 100%;
   }
@@ -3638,14 +3744,8 @@ select.settings-input {
     min-width: 0;
   }
 
-  .filter-toggles {
-    width: 100%;
-    gap: 8px 7px;
-  }
-
-  .filter-toggles .filter-toggle-btn {
-    flex: 1 1 calc(50% - 4px);
-    height: 36px;
+  .filters > .view-options {
+    flex: 1 1 100%;
   }
 
   .merch-filters > .custom-select {
@@ -3994,6 +4094,22 @@ select.settings-input {
     padding: 3px 4px;
   }
 
+  .product-modal-price-row {
+    gap: 4px 6px;
+  }
+
+  .product-modal-price-wrap {
+    gap: 5px;
+  }
+
+  .product-modal-price-row .product-modal-price {
+    font-size: 24px;
+  }
+
+  .product-modal-price-row .compare-price {
+    font-size: 11.5px;
+  }
+
   .add-to-cart-button {
     font-size: 9px;
     padding: 8px 4px;
@@ -4025,11 +4141,6 @@ select.settings-input {
 
   .coa-panel {
     padding: 10px 10px 11px;
-  }
-
-  .coa-panel-title {
-    font-size: 12.5px;
-    letter-spacing: 0.03em;
   }
 
   .coa-panel-status {
@@ -4066,6 +4177,10 @@ select.settings-input {
     font-size: 10.5px;
   }
 
+  .product-modal-price-row .compare-price {
+    font-size: 11px;
+  }
+
   .brand {
     gap: 7px;
   }
@@ -4096,7 +4211,7 @@ select.settings-input {
   /* Overhang one full tile plus 20px so the drifting layer always covers the footer. */
   inset: calc(var(--tile-size) * -1 - 20px);
   z-index: 0;
-  background: url("assets/litfarms-monogram-tile.png") repeat 0 0;
+  background: url("assets/litfarms-monogram-tile.png?v=3.3.0") repeat 0 0;
   background-size: var(--tile-size) var(--tile-size);
   opacity: 0.6;
   pointer-events: none;
@@ -4301,7 +4416,6 @@ select.settings-input {
 }
 
 /* Outline buttons and tabs: small lifts, presses and icon moves */
-.filter-toggle-btn,
 .footer-top-btn,
 .tier-tab,
 .weight-chip,
@@ -4311,7 +4425,6 @@ select.settings-input {
   transition: border-color var(--transition), background var(--transition), color var(--transition), box-shadow var(--transition), transform 160ms ease;
 }
 
-.filter-toggle-btn:hover,
 .tier-tab:hover,
 .weight-chip:hover,
 .settings-button:hover,
@@ -4319,7 +4432,6 @@ select.settings-input {
   transform: translateY(-1px);
 }
 
-.filter-toggle-btn:active,
 .tier-tab:active,
 .weight-chip:active,
 .settings-button:active,
@@ -4431,8 +4543,6 @@ html.perf-mode .checkout-button:active,
 html.perf-mode .save-settings:active,
 html.perf-mode .product-card:hover,
 html.perf-mode .product-card:hover .product-image,
-html.perf-mode .filter-toggle-btn:hover,
-html.perf-mode .filter-toggle-btn:active,
 html.perf-mode .tier-tab:hover,
 html.perf-mode .tier-tab:active,
 html.perf-mode .weight-chip:hover,

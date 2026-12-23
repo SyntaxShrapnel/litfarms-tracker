@@ -19,6 +19,8 @@
   const FILTER_KEY = 'litFarmsFilterStateV2';
   const LEGACY_SETTINGS_KEY = 'litFarmsNotificationSettings';
   const LEGACY_FILTER_KEY = 'litFarmsFilterState';
+  // Old single-page (v2) cache and error keys. They are removed once at startup.
+  const LEGACY_STORAGE_KEYS = ['litFarmsProducts', 'litFarmsLastUpdate', 'lastFetchError'];
   const COLLAPSED_TIERS_KEY = 'litFarmsCollapsedTiersV1';
   const MERCH_FILTER_KEY = 'litFarmsMerchFiltersV1';
   const NEXT_CHECK_KEY = 'litFarmsNextCheckAt';
@@ -30,14 +32,33 @@
     merch: { data: 'litFarmsMerchCacheV2', time: 'litFarmsMerchCacheTimeV2' }
   };
 
-  const TIERS = ['Essential', 'Preferred', 'Supreme'];
-  const TIER_TAGLINES = { Essential: 'Everyday quality', Preferred: 'Elevated selection', Supreme: 'Top shelf' };
+  // Tier option values from LitFarms. 28G Smalls can also be shown as its own tier.
+  const BASE_TIERS = ['Essential', 'Preferred', 'Supreme'];
+  const SMALLS_TIER = '28G Smalls';
+  const SMALLS_WEIGHT = '28g (Smalls)';
+  const TIERS = [...BASE_TIERS, SMALLS_TIER];
+  // 28G Smalls leads the grouped view; tier tabs and dropdowns keep the base-first order.
+  const TIER_GROUP_ORDER = [SMALLS_TIER, ...BASE_TIERS];
+  const TIER_TAGLINES = {
+    Essential: 'Everyday quality',
+    Preferred: 'Elevated selection',
+    Supreme: 'Top shelf',
+    [SMALLS_TIER]: 'Big value'
+  };
+  const VIEW_OPTION_LABELS = {
+    groupTiers: 'Group Tiers',
+    stock: 'In Stock Only',
+    sale: 'On Sale Only',
+    smallsTier: '28G Smalls as a Tier'
+  };
   const WEIGHTS = ['28g', '28g (Smalls)', '3.5g'];
   const WEIGHT_ORDER = ['28g', '28g (Smalls)', '3.5g'];
   const FOCUSABLE_SELECTOR = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
+  // CSS-safe tier name for ids and class names ("28G Smalls" -> "28g-smalls").
+  const tierSlug = tier => String(tier || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 
   const PLACEHOLDER_IMAGE = 'data:image/svg+xml;charset=UTF-8,' + encodeURIComponent(
     '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="600" viewBox="0 0 600 600">' +
@@ -249,7 +270,7 @@
   function normalizeTier(raw) {
     if (raw == null) return null;
     const value = String(raw).trim().toLowerCase();
-    return TIERS.find(tier => tier.toLowerCase() === value) || null;
+    return BASE_TIERS.find(tier => tier.toLowerCase() === value) || null;
   }
 
   function normalizeWeight(raw) {
@@ -278,7 +299,9 @@
       .toUpperCase();
   }
 
-  function processFlowerVariants(product) {
+  function processFlowerVariants(product, options = {}) {
+    // When the option is on, 28G Smalls variants get their own tier instead of their base tier.
+    const splitSmalls = options.splitSmalls !== undefined ? !!options.splitSmalls : state.filters.smallsTier !== false;
     return (product.variants || []).map(variant => {
       const optionValues = [variant.option1, variant.option2, variant.option3];
       let weight = null;
@@ -297,6 +320,9 @@
 
       if (weight && !tier) tier = 'Essential';
 
+      const baseTier = tier;
+      const correctedTier = splitSmalls && weight === SMALLS_WEIGHT ? SMALLS_TIER : baseTier;
+
       const priceNumber = parseFloat(variant.price);
       const compareNumber = variant.compare_at_price ? parseFloat(variant.compare_at_price) : 0;
       const hasPrice = Number.isFinite(priceNumber) && priceNumber > 0;
@@ -305,7 +331,8 @@
       return {
         ...variant,
         correctedWeight: weight,
-        correctedTier: tier,
+        correctedTier,
+        baseTier,
         priceNumber,
         hasPrice,
         isOnSale,
@@ -587,32 +614,87 @@
       (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
   }
 
+  // Clean up storage from the old single-page (v2) version:
+  // - remove its product cache and fetch error keys
+  // - move its settings and filter keys to the new keys, then delete the old keys
+  function cleanupLegacyStorage() {
+    try {
+      LEGACY_STORAGE_KEYS.forEach(key => localStorage.removeItem(key));
+    } catch {
+      /* ignore storage errors */
+    }
+
+    try {
+      let currentValid = false;
+      const currentRaw = localStorage.getItem(SETTINGS_KEY);
+      if (currentRaw) {
+        try {
+          const current = JSON.parse(currentRaw);
+          currentValid = !!current && typeof current === 'object';
+        } catch {
+          currentValid = false;
+        }
+      }
+      if (!currentValid) {
+        const oldRaw = localStorage.getItem(LEGACY_SETTINGS_KEY);
+        if (oldRaw) {
+          const oldSettings = JSON.parse(oldRaw);
+          if (oldSettings && typeof oldSettings === 'object') {
+            // The old theme is intentionally dropped so the new red design stays the default.
+            const migrated = { ...DEFAULT_SETTINGS, ...oldSettings };
+            delete migrated.theme;
+            localStorage.setItem(SETTINGS_KEY, JSON.stringify(migrated));
+          }
+        }
+      }
+    } catch {
+      /* ignore unreadable legacy settings */
+    }
+
+    try {
+      localStorage.removeItem(LEGACY_SETTINGS_KEY);
+    } catch {
+      /* ignore storage errors */
+    }
+
+    try {
+      if (!localStorage.getItem(FILTER_KEY)) {
+        const oldRaw = localStorage.getItem(LEGACY_FILTER_KEY);
+        if (oldRaw) {
+          const old = JSON.parse(oldRaw);
+          if (old && typeof old === 'object') {
+            localStorage.setItem(FILTER_KEY, JSON.stringify({
+              search: '',
+              tier: old.strainFilter || 'all',
+              strainType: old.strainTypeFilter || 'all',
+              weight: old.weightFilter || 'all',
+              sort: old.sortFilter || 'alpha-asc',
+              stock: old.stockFilter ? 'all' : 'in-stock',
+              sale: !!old.saleFilter
+            }));
+          }
+        }
+      }
+    } catch {
+      /* ignore unreadable legacy filter data */
+    }
+
+    try {
+      localStorage.removeItem(LEGACY_FILTER_KEY);
+    } catch {
+      /* ignore storage errors */
+    }
+  }
+
   function loadSettings() {
     let parsed = null;
 
     try {
       const raw = localStorage.getItem(SETTINGS_KEY);
       if (raw) parsed = JSON.parse(raw);
+      if (parsed && typeof parsed !== 'object') parsed = null;
     } catch {
       parsed = null;
-    }
-
-    // Migrate old notification settings once. The old theme is intentionally dropped
-    // so the new red storefront design is the default.
-    if (!parsed) {
-      try {
-        const oldRaw = localStorage.getItem(LEGACY_SETTINGS_KEY);
-        if (oldRaw) {
-          const oldSettings = JSON.parse(oldRaw);
-          if (oldSettings && typeof oldSettings === 'object') {
-            const migrated = { ...oldSettings };
-            delete migrated.theme;
-            parsed = migrated;
-          }
-        }
-      } catch {
-        parsed = null;
-      }
     }
 
     const merged = { ...DEFAULT_SETTINGS, ...(parsed || {}) };
@@ -729,14 +811,40 @@
     modalReturnHandle = '';
   }
 
+  // On wide screens the top bar and filter bar slide up out of view while a modal is
+  // open (see style.css). Measure how far each bar must move to clear the top edge
+  // before the modal-open class starts the slide, so the bars always leave the screen.
+  function measureModalBarLift() {
+    const root = document.documentElement;
+    const setLift = (selector, variable) => {
+      const bar = document.querySelector(selector);
+      if (!bar) return;
+      // When this runs on a resize while a modal is open, the bar is already moved up.
+      // Subtract its current slide offset to measure where it sits before the slide.
+      const transform = getComputedStyle(bar).transform;
+      let translateY = 0;
+      if (transform && transform !== 'none') {
+        const match = transform.match(/matrix.*\((.+)\)/);
+        const parts = match ? match[1].split(', ') : [];
+        if (parts.length === 6) translateY = parseFloat(parts[5]) || 0;
+      }
+      const lift = Math.max(0, Math.ceil(bar.getBoundingClientRect().bottom - translateY + 16));
+      root.style.setProperty(variable, `${lift}px`);
+    };
+    setLift('.site-header', '--modal-header-lift');
+    setLift('.filters-container', '--modal-filters-lift');
+  }
+
   function openModal(modal) {
     if (!modal) return;
     closeCustomSelect();
     if (!document.querySelector('.modal-overlay.open, .lightbox.open')) {
       modalReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     }
+    if (!document.documentElement.classList.contains('modal-open')) measureModalBarLift();
     modal.classList.add('open');
-    document.body.classList.add('modal-open');
+    // The scroll lock goes on the root element so the sticky bars keep their place (see style.css).
+    document.documentElement.classList.add('modal-open');
     focusFirstIn(modal);
   }
 
@@ -747,7 +855,7 @@
     if (modal.id === 'product-modal') activeProductPopup = null;
     modal.classList.remove('open');
     if (!document.querySelector('.modal-overlay.open, .lightbox.open')) {
-      document.body.classList.remove('modal-open');
+      document.documentElement.classList.remove('modal-open');
       restoreModalFocus(wasOpen);
     }
   }
@@ -763,9 +871,10 @@
       image.alt = caption || '';
     }
     if (captionEl) captionEl.textContent = caption || '';
+    if (!document.documentElement.classList.contains('modal-open')) measureModalBarLift();
     lightbox.classList.add('open');
     lightbox.setAttribute('aria-hidden', 'false');
-    document.body.classList.add('modal-open');
+    document.documentElement.classList.add('modal-open');
     focusFirstIn(lightbox, '.lightbox-close');
   }
 
@@ -787,7 +896,7 @@
       return;
     }
 
-    document.body.classList.remove('modal-open');
+    document.documentElement.classList.remove('modal-open');
     if (target && document.contains(target)) target.focus({ preventScroll: true });
     else restoreModalFocus(wasOpen);
   }
@@ -822,6 +931,43 @@
     active.wrapper.classList.remove('open');
     if (restoreFocus && document.contains(active.button)) active.button.focus({ preventScroll: true });
     return true;
+  }
+
+  // Places a fixed-position dropdown menu next to its trigger: below it when there is
+  // room and above it otherwise.
+  function positionFloatingMenu(menu, trigger, minWidth = 0) {
+    const rect = trigger.getBoundingClientRect();
+    const margin = 8;
+    const gap = 4;
+    menu.style.minWidth = `${Math.max(Math.round(rect.width), minWidth)}px`;
+    menu.style.width = 'max-content';
+    menu.style.maxWidth = `${Math.max(140, window.innerWidth - margin * 2)}px`;
+    menu.style.maxHeight = '300px';
+    menu.style.visibility = 'hidden';
+    menu.style.left = `${margin}px`;
+    menu.style.top = '0px';
+
+    const spaceBelow = Math.max(0, window.innerHeight - rect.bottom - margin - gap);
+    const spaceAbove = Math.max(0, rect.top - margin - gap);
+    const maxHeight = Math.min(300, Math.max(72, Math.max(spaceBelow, spaceAbove)));
+    menu.style.maxHeight = `${maxHeight}px`;
+    const menuHeight = Math.min(menu.scrollHeight, maxHeight);
+    const menuWidth = menu.offsetWidth;
+
+    let left = rect.left;
+    if (left + menuWidth > window.innerWidth - margin) left = window.innerWidth - margin - menuWidth;
+    left = Math.max(margin, left);
+
+    let top;
+    if (spaceBelow >= menuHeight || spaceBelow >= spaceAbove) {
+      top = Math.min(rect.bottom + gap, window.innerHeight - margin - menuHeight);
+    } else {
+      top = Math.max(margin, rect.top - gap - menuHeight);
+    }
+
+    menu.style.left = `${Math.round(left)}px`;
+    menu.style.top = `${Math.round(Math.max(margin, top))}px`;
+    menu.style.visibility = '';
   }
 
   function enhanceSelect(select, options = {}) {
@@ -1032,40 +1178,8 @@
       },
 
       position() {
-        const menu = instance.menu;
-        if (!menu) return;
-        const rect = button.getBoundingClientRect();
-        const margin = 8;
-        const gap = 4;
-        menu.style.minWidth = `${Math.max(Math.round(rect.width), isMultiple ? 196 : 0)}px`;
-        menu.style.width = 'max-content';
-        menu.style.maxWidth = `${Math.max(140, window.innerWidth - margin * 2)}px`;
-        menu.style.maxHeight = '300px';
-        menu.style.visibility = 'hidden';
-        menu.style.left = `${margin}px`;
-        menu.style.top = '0px';
-
-        const spaceBelow = Math.max(0, window.innerHeight - rect.bottom - margin - gap);
-        const spaceAbove = Math.max(0, rect.top - margin - gap);
-        const maxHeight = Math.min(300, Math.max(72, Math.max(spaceBelow, spaceAbove)));
-        menu.style.maxHeight = `${maxHeight}px`;
-        const menuHeight = Math.min(menu.scrollHeight, maxHeight);
-        const menuWidth = menu.offsetWidth;
-
-        let left = rect.left;
-        if (left + menuWidth > window.innerWidth - margin) left = window.innerWidth - margin - menuWidth;
-        left = Math.max(margin, left);
-
-        let top;
-        if (spaceBelow >= menuHeight || spaceBelow >= spaceAbove) {
-          top = Math.min(rect.bottom + gap, window.innerHeight - margin - menuHeight);
-        } else {
-          top = Math.max(margin, rect.top - gap - menuHeight);
-        }
-
-        menu.style.left = `${Math.round(left)}px`;
-        menu.style.top = `${Math.round(Math.max(margin, top))}px`;
-        menu.style.visibility = '';
+        if (!instance.menu) return;
+        positionFloatingMenu(instance.menu, button, isMultiple ? 196 : 0);
       },
 
       highlight(index, scroll = true) {
@@ -1267,19 +1381,171 @@
 
   function initCustomSelectBehavior() {
     document.addEventListener('pointerdown', event => {
-      if (!openCustomSelect) return;
-      if (openCustomSelect.menu && openCustomSelect.menu.contains(event.target)) return;
-      if (openCustomSelect.button.contains(event.target)) return;
-      closeCustomSelect();
+      if (openCustomSelect) {
+        if (openCustomSelect.menu && openCustomSelect.menu.contains(event.target)) return;
+        if (openCustomSelect.button.contains(event.target)) return;
+        closeCustomSelect();
+      }
+      if (viewOptionsOpen) {
+        const { trigger, menu } = getViewOptionsEls();
+        if (menu && menu.contains(event.target)) return;
+        if (trigger && trigger.contains(event.target)) return;
+        closeViewOptions();
+      }
     }, true);
 
     window.addEventListener('resize', () => {
       syncViewportMetrics();
+      // Re-measure the bar slide distance so a resize while a popup is open still hides the bars fully.
+      if (document.documentElement.classList.contains('modal-open')) measureModalBarLift();
       closeCustomSelect();
+      closeViewOptions();
     });
     window.addEventListener('scroll', event => {
       if (openCustomSelect && event.target !== openCustomSelect.menu) closeCustomSelect();
+      if (viewOptionsOpen) {
+        const { menu } = getViewOptionsEls();
+        if (!menu || event.target !== menu) closeViewOptions();
+      }
     }, true);
+  }
+
+  /* ------------------------------------------------------------------------
+     View Options dropdown
+     One filter-bar slot for Group Tiers, In Stock Only, On Sale Only, and the
+     28G Smalls tier switch.
+     ------------------------------------------------------------------------ */
+
+  let viewOptionsOpen = false;
+
+  function getViewOptionsEls() {
+    return {
+      wrapper: $('#view-options'),
+      trigger: $('#view-options-trigger'),
+      menu: $('#view-options-menu')
+    };
+  }
+
+  function closeViewOptions(restoreFocus = false) {
+    const { trigger, menu } = getViewOptionsEls();
+    if (!menu || menu.hidden) return false;
+    menu.hidden = true;
+    viewOptionsOpen = false;
+    if (trigger) {
+      trigger.setAttribute('aria-expanded', 'false');
+      if (restoreFocus && document.contains(trigger)) trigger.focus({ preventScroll: true });
+    }
+    return true;
+  }
+
+  function openViewOptions(focusIndex = 0) {
+    const { trigger, menu } = getViewOptionsEls();
+    if (!trigger || !menu) return;
+    if (openCustomSelect) closeCustomSelect();
+    if (!menu.hidden) return;
+    menu.hidden = false;
+    viewOptionsOpen = true;
+    trigger.setAttribute('aria-expanded', 'true');
+    positionFloatingMenu(menu, trigger, 230);
+    const options = $$('.view-options-option', menu);
+    if (options.length) {
+      const target = focusIndex < 0 ? options[options.length - 1] : options[0];
+      target.focus({ preventScroll: true });
+    }
+  }
+
+  function syncViewOptions() {
+    const { wrapper, trigger, menu } = getViewOptionsEls();
+    if (!menu) return;
+    const filters = state.filters;
+    const values = {
+      groupTiers: !!filters.groupTiers,
+      stock: filters.stock === 'in-stock',
+      sale: !!filters.sale,
+      smallsTier: filters.smallsTier !== false
+    };
+    $$('.view-options-option', menu).forEach(option => {
+      option.setAttribute('aria-checked', String(!!values[option.dataset.viewOption]));
+    });
+    if (!trigger) return;
+    // The trigger lights up when any choice differs from the default view.
+    const isDefault = values.groupTiers && values.stock && !values.sale && values.smallsTier;
+    if (wrapper) wrapper.classList.toggle('has-selection', !isDefault);
+    const activeNames = Object.keys(values).filter(key => values[key]).map(key => VIEW_OPTION_LABELS[key]);
+    trigger.setAttribute('aria-label', `View options: ${activeNames.join(', ') || 'none selected'}`);
+  }
+
+  function toggleViewOption(key) {
+    const filters = state.filters;
+    if (key === 'groupTiers') {
+      filters.groupTiers = !filters.groupTiers;
+    } else if (key === 'stock') {
+      filters.stock = filters.stock === 'in-stock' ? 'all' : 'in-stock';
+    } else if (key === 'sale') {
+      filters.sale = !filters.sale;
+    } else if (key === 'smallsTier') {
+      filters.smallsTier = filters.smallsTier === false;
+      // 28G Smalls is no longer a tier when the option is off, so drop it from the tier filter.
+      if (!filters.smallsTier && Array.isArray(filters.tiers) && filters.tiers.includes(SMALLS_TIER)) {
+        filters.tiers = filters.tiers.filter(tier => tier !== SMALLS_TIER);
+        syncFlowerFilterInputs();
+      }
+    }
+  }
+
+  function initViewOptions() {
+    const { trigger, menu } = getViewOptionsEls();
+    if (!trigger || !menu) return;
+
+    // The menu sits on the body, so the blurred filter bar cannot trap its fixed position.
+    document.body.appendChild(menu);
+
+    trigger.addEventListener('click', event => {
+      event.stopPropagation();
+      if (menu.hidden) openViewOptions();
+      else closeViewOptions(true);
+    });
+    trigger.addEventListener('keydown', event => {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        event.stopPropagation();
+        openViewOptions(event.key === 'ArrowUp' ? -1 : 0);
+      }
+    });
+
+    menu.addEventListener('click', event => {
+      const option = event.target.closest('.view-options-option');
+      if (!option) return;
+      toggleViewOption(option.dataset.viewOption);
+      syncViewOptions();
+      saveFlowerFilterState();
+      renderFlower();
+    });
+
+    menu.addEventListener('keydown', event => {
+      const options = $$('.view-options-option', menu);
+      const index = options.indexOf(document.activeElement);
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        event.stopPropagation();
+        closeViewOptions(true);
+      } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        const step = event.key === 'ArrowDown' ? 1 : -1;
+        options[(index + step + options.length) % options.length].focus();
+      } else if (event.key === 'Home') {
+        event.preventDefault();
+        options[0].focus();
+      } else if (event.key === 'End') {
+        event.preventDefault();
+        options[options.length - 1].focus();
+      } else if (event.key === 'Tab') {
+        // Put focus back on the trigger so Tab continues from the filter bar.
+        closeViewOptions(true);
+      }
+    });
+
+    syncViewOptions();
   }
 
   /* ------------------------------------------------------------------------
@@ -1297,13 +1563,6 @@
 
   function buildProductModalFooterHtml() {
     return `
-      <div class="cart-total-row product-modal-price-row">
-        <span class="product-modal-price-label">Price</span>
-        <span class="product-modal-price-wrap">
-          <s class="compare-price" hidden></s>
-          <span class="cart-total product-modal-price"></span>
-        </span>
-      </div>
       <button type="button" class="checkout-button product-modal-add">Add to Cart</button>
       <p class="cart-note">Items go to your cart. Checkout finishes on litfarms.com.</p>`;
   }
@@ -1473,31 +1732,34 @@
       ? initialVariant.correctedWeight
       : pickInitialWeight(variantsByTier[activeTier]);
 
+    // Strain type, tier, weight, and stock are already shown by the image badge, the
+    // active tier tab, the weight chips, and the stock label by the price. Only list
+    // the facts that are not shown anywhere else.
     const factRows = [
-      { label: 'Strain Type', value: getStrainTypeLabel(product) },
       { label: 'Total Cannabinoids', value: '—', fact: 'totalCannabinoids' },
-      { label: 'Tier', value: activeTier, fact: 'tier' },
-      { label: 'Weight', value: formatWeight(activeWeight), fact: 'weight' },
-      { label: 'Availability', value: '—', fact: 'availability' },
       { label: 'Price per Gram', value: '—', fact: 'pricePerGram' }
     ];
     const factsHtml = factRows.map(row =>
       `<div class="product-fact"><dt>${escapeHtml(row.label)}</dt><dd${row.fact ? ` data-fact="${row.fact}"` : ''}>${escapeHtml(row.value)}</dd></div>`
     ).join('');
 
+    // The Cannabinoid Profile label sits above the panel, in line with the Description
+    // and Details labels. The PDF link shares that label row; the panel holds the chart.
     const coaPanelHtml = description.coaUrl ? `
-          <section class="coa-panel" aria-label="Certificate of analysis results">
-            <div class="coa-panel-head">
-              <h3 class="modal-section-title coa-panel-title">Cannabinoid Profile</h3>
+          <section class="coa-section" aria-label="Cannabinoid profile">
+            <div class="coa-section-head">
+              <h3 class="modal-section-title">Cannabinoid Profile</h3>
               <a class="coa-pdf-link" href="${escapeHtml(buildCoaPdfViewerUrl(description.coaUrl))}" target="_blank" rel="noopener noreferrer" title="Open the COA PDF in Google's PDF viewer">
                 View actual COA PDF
                 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"></path><path d="M8 7h9v9"></path></svg>
               </a>
             </div>
-            <div class="coa-panel-body" data-coa-body>
-              <p class="coa-panel-status" data-coa-status role="status" aria-live="polite">Loading…</p>
-              <div class="coa-panel-content" data-coa-content>
-                <div class="coa-loading" role="status"><span class="coa-spinner" aria-hidden="true"></span><span>Reading certificate of analysis…</span></div>
+            <div class="coa-panel">
+              <div class="coa-panel-body">
+                <p class="coa-panel-status" data-coa-status role="status" aria-live="polite">Loading…</p>
+                <div class="coa-panel-content" data-coa-content>
+                  <div class="coa-loading" role="status"><span class="coa-spinner" aria-hidden="true"></span><span>Reading certificate of analysis…</span></div>
+                </div>
               </div>
             </div>
           </section>` : '';
@@ -1514,7 +1776,13 @@
         <div class="tier-tabs" role="tablist" aria-label="Select tier">${tiers.map(tier =>
           `<button type="button" class="tier-tab" role="tab" aria-selected="false" data-tier="${tier}">${tier}</button>`).join('')}</div>
         <div class="weight-chips" role="group" aria-label="Select weight"></div>
-        <div class="stock-state"><span class="stock-dot" aria-hidden="true"></span><span class="stock-text"></span></div>
+        <div class="product-modal-price-row">
+          <span class="product-modal-price-wrap">
+            <s class="compare-price" hidden></s>
+            <span class="cart-total product-modal-price"></span>
+          </span>
+          <div class="stock-state"><span class="stock-dot" aria-hidden="true"></span><span class="stock-text"></span></div>
+        </div>
       </div>
       <div class="product-modal-details">
         <section class="product-description-block" aria-label="Description">
@@ -1541,16 +1809,13 @@
     const tierTabsEl = $('.tier-tabs', body);
     const weightChipsEl = $('.weight-chips', body);
     const stockText = $('.stock-text', body);
+    const stockState = $('.product-modal-controls .stock-state', body);
     const saleFlag = $('.sale-flag', body);
-    const priceLabel = $('.product-modal-price-label', footer);
-    const priceEl = $('.product-modal-price', footer);
-    const compareEl = $('.product-modal-price-row .compare-price', footer);
+    const priceEl = $('.product-modal-price', body);
+    const compareEl = $('.product-modal-price-row .compare-price', body);
     const addButton = $('.product-modal-add', footer);
     const coaPanel = $('.coa-panel', body);
     const factsEls = {
-      tier: $('[data-fact="tier"]', body),
-      weight: $('[data-fact="weight"]', body),
-      availability: $('[data-fact="availability"]', body),
       pricePerGram: $('[data-fact="pricePerGram"]', body),
       totalCannabinoids: $('[data-fact="totalCannabinoids"]', body)
     };
@@ -1585,18 +1850,23 @@
 
       const weightList = [...new Set(tierVariants.map(v => v.correctedWeight))]
         .sort((a, b) => WEIGHT_ORDER.indexOf(a) - WEIGHT_ORDER.indexOf(b));
-      if (weightList.length > 1) {
+      // 28G Smalls is the only weight of the 28G Smalls tier and the active tab already
+      // names it, so that chip is left out. A single weight in any other tier shows as a
+      // plain label (not a dead button); two or more weights stay clickable buttons.
+      weightChipsEl.setAttribute('aria-label', weightList.length > 1 ? 'Select weight' : 'Weight');
+      if (activeTier === SMALLS_TIER && weightList.length === 1) {
+        weightChipsEl.hidden = true;
+        weightChipsEl.innerHTML = '';
+      } else if (weightList.length === 1) {
+        weightChipsEl.hidden = false;
+        weightChipsEl.innerHTML = `<span class="weight-chip active is-static">${formatWeight(weightList[0])}</span>`;
+      } else {
         weightChipsEl.hidden = false;
         weightChipsEl.innerHTML = weightList.map(weight =>
           `<button type="button" class="weight-chip${weight === activeWeight ? ' active' : ''}" aria-pressed="${weight === activeWeight}" data-weight="${escapeHtml(weight)}">${formatWeight(weight)}</button>`
         ).join('');
-      } else {
-        weightChipsEl.hidden = true;
-        weightChipsEl.innerHTML = '';
       }
 
-      // Always show the selected weight, even when the tier has only one.
-      if (priceLabel) priceLabel.textContent = `Price · ${formatWeight(activeWeight)}`;
       priceEl.textContent = formatPrice(variant.priceNumber);
       if (variant.isOnSale && variant.compareAtPrice) {
         compareEl.hidden = false;
@@ -1608,16 +1878,12 @@
 
       saleFlag.hidden = !variant.isOnSale;
       stockText.textContent = variant.available ? 'In Stock' : 'Out of Stock';
+      stockState.classList.toggle('is-out', !variant.available);
+      // The stock label by the price shows the state, so the button keeps its label
+      // and is disabled when the variant is out of stock.
       addButton.disabled = !variant.available;
-      addButton.textContent = variant.available ? 'Add to Cart' : 'Out of Stock';
       if (siteLink) siteLink.href = buildProductUrl(product, variant.id);
 
-      if (factsEls.tier) factsEls.tier.textContent = activeTier;
-      if (factsEls.weight) factsEls.weight.textContent = formatWeight(activeWeight);
-      if (factsEls.availability) {
-        factsEls.availability.textContent = variant.available ? 'In Stock' : 'Out of Stock';
-        factsEls.availability.classList.toggle('is-out', !variant.available);
-      }
       if (factsEls.pricePerGram) {
         const grams = weightInGrams(activeWeight);
         factsEls.pricePerGram.textContent = grams ? `${formatPrice(variant.priceNumber / grams)}/g` : '—';
@@ -1651,8 +1917,8 @@
     });
 
     weightChipsEl.addEventListener('click', event => {
-      const chip = event.target.closest('.weight-chip');
-      if (!chip) return;
+      const chip = event.target.closest('button.weight-chip');
+      if (!chip || !chip.dataset.weight) return;
       activeWeight = chip.dataset.weight;
       syncModal();
     });
@@ -1666,6 +1932,7 @@
         variantId: currentVariant.id,
         variantTitle: formatWeight(currentVariant.correctedWeight),
         tier: currentVariant.correctedTier,
+        baseTier: currentVariant.baseTier,
         price: currentVariant.priceNumber,
         image: currentImageSrc
       });
@@ -1724,23 +1991,20 @@
         </div>`
       : '';
 
-    const merchFactRows = [];
-    if (product.product_type) merchFactRows.push({ label: 'Type', value: String(product.product_type) });
-    options.forEach((option, optionIndex) => {
-      if (!option.values.length) return;
-      merchFactRows.push({
-        label: option.name,
-        value: option.values.length > 1 ? '—' : option.values[0],
-        factOption: option.values.length > 1 ? optionIndex : null
-      });
-    });
-    merchFactRows.push({ label: 'Availability', value: '—', fact: 'availability' });
-    const merchFactsHtml = merchFactRows.map(row => {
-      const attr = row.factOption !== null && row.factOption !== undefined
-        ? ` data-fact-option="${row.factOption}"`
-        : (row.fact ? ` data-fact="${row.fact}"` : '');
-      return `<div class="product-fact"><dt>${escapeHtml(row.label)}</dt><dd${attr}>${escapeHtml(row.value)}</dd></div>`;
-    }).join('');
+    // Options with more than one value are selectors above the price, the badge names the
+    // type, and the stock label sits by the price. Only fixed options such as
+    // "Size: One size" add new information, so the Details grid lists just those.
+    const merchFactRows = options
+      .filter(option => option.values.length === 1)
+      .map(option => ({ label: option.name, value: option.values[0] }));
+    const merchFactsHtml = merchFactRows.map(row =>
+      `<div class="product-fact"><dt>${escapeHtml(row.label)}</dt><dd>${escapeHtml(row.value)}</dd></div>`
+    ).join('');
+    const merchFactsSectionHtml = merchFactRows.length ? `
+        <section class="product-facts" aria-label="Product details">
+          <h3 class="modal-section-title">Details</h3>
+          <dl class="product-facts-grid">${merchFactsHtml}</dl>
+        </section>` : '';
 
     const bodyHtml = `
       <div class="product-modal-media">
@@ -1752,17 +2016,19 @@
       </div>
       <div class="product-modal-controls">
         ${optionHtml}
-        <div class="stock-state"><span class="stock-dot" aria-hidden="true"></span><span class="stock-text"></span></div>
+        <div class="product-modal-price-row">
+          <span class="product-modal-price-wrap">
+            <s class="compare-price" hidden></s>
+            <span class="cart-total product-modal-price"></span>
+          </span>
+          <div class="stock-state"><span class="stock-dot" aria-hidden="true"></span><span class="stock-text"></span></div>
+        </div>
       </div>
       <div class="product-modal-details">
         <section class="product-description-block" aria-label="Description">
           <h3 class="modal-section-title">Description</h3>
           <div class="product-description product-modal-description">${description.html}</div>
-        </section>
-        <section class="product-facts" aria-label="Product details">
-          <h3 class="modal-section-title">Details</h3>
-          <dl class="product-facts-grid">${merchFactsHtml}</dl>
-        </section>
+        </section>${merchFactsSectionHtml}
       </div>`;
 
     const shell = setProductModalContent(displayTitle, bodyHtml);
@@ -1782,12 +2048,11 @@
     const image = $('.product-image', body);
     const optionGrid = $('.option-grid', body);
     const stockText = $('.stock-text', body);
+    const stockState = $('.product-modal-controls .stock-state', body);
     const saleFlag = $('.sale-flag', body);
-    const priceEl = $('.product-modal-price', footer);
-    const compareEl = $('.product-modal-price-row .compare-price', footer);
+    const priceEl = $('.product-modal-price', body);
+    const compareEl = $('.product-modal-price-row .compare-price', body);
     const addButton = $('.product-modal-add', footer);
-    const availabilityFact = $('[data-fact="availability"]', body);
-    const optionFacts = $$('[data-fact-option]', body);
 
     let currentVariant = null;
     let currentImageSrc = '';
@@ -1803,22 +2068,15 @@
         activeProductPopup.selection = [...selection];
       }
 
-      optionFacts.forEach(el => {
-        el.textContent = selection[Number(el.dataset.factOption)] || '—';
-      });
-
       if (!variant) {
         priceEl.textContent = '$—';
         compareEl.hidden = true;
         saleFlag.hidden = true;
         stockText.textContent = 'Combination unavailable';
+        stockState.classList.add('is-unavailable');
+        stockState.classList.remove('is-out');
         addButton.disabled = true;
-        addButton.textContent = 'Unavailable';
         if (siteLink) siteLink.hidden = true;
-        if (availabilityFact) {
-          availabilityFact.textContent = 'Unavailable';
-          availabilityFact.classList.add('is-out');
-        }
         return;
       }
 
@@ -1836,15 +2094,12 @@
       }
       saleFlag.hidden = !isOnSale;
       stockText.textContent = variant.available ? 'In Stock' : 'Out of Stock';
+      stockState.classList.remove('is-unavailable');
+      stockState.classList.toggle('is-out', !variant.available);
       addButton.disabled = !variant.available;
-      addButton.textContent = variant.available ? 'Add to Cart' : 'Out of Stock';
       if (siteLink) {
         siteLink.hidden = false;
         siteLink.href = buildProductUrl(product, variant.id);
-      }
-      if (availabilityFact) {
-        availabilityFact.textContent = variant.available ? 'In Stock' : 'Out of Stock';
-        availabilityFact.classList.toggle('is-out', !variant.available);
       }
 
       const newImageSrc = pickImage(product, variant, null);
@@ -1928,6 +2183,7 @@
           variantId: item.variantId,
           variantTitle: item.variantTitle || '',
           tier: item.tier || '',
+          baseTier: item.baseTier || '',
           price: Number(item.price) || 0,
           image: item.image || '',
           quantity: 1
@@ -1986,9 +2242,15 @@
       if (checkoutButton) checkoutButton.disabled = false;
 
       cartItems.innerHTML = this.items.map((item, index) => {
-        const tier = item.tier || '';
+        // 28G Smalls cart badges follow the current 28G Smalls tier option. Older cart
+        // items have no baseTier, so their stored tier is used as the base tier.
+        let tier = item.tier || '';
+        if (/smalls/i.test(item.variantTitle || '')) {
+          const baseTier = item.baseTier || (normalizeTier(tier) ? tier : '');
+          if (baseTier) tier = state.filters.smallsTier !== false ? SMALLS_TIER : baseTier;
+        }
         const tierBadge = tier
-          ? `<span class="cart-tier-badge tier-${escapeHtml(String(tier).toLowerCase())}">${escapeHtml(tier)}</span>`
+          ? `<span class="cart-tier-badge tier-${escapeHtml(tierSlug(tier))}">${escapeHtml(tier)}</span>`
           : '';
         const thumbnail = item.image
           ? `<img class="cart-item-thumb" src="${escapeHtml(thumbUrl(item.image, 140))}" alt="" loading="lazy">`
@@ -2062,6 +2324,40 @@
       this.updateUI();
     },
 
+    // Carts saved by the old v2 page kept only the variant ID and title. Fill in the
+    // missing handle, image, tier, and current price from the flower catalog.
+    enrichFromProducts(products) {
+      if (!this.items.length || !Array.isArray(products) || !products.length) return;
+      if (!this.items.some(item => !item.handle || !item.image || !item.tier)) return;
+      let changed = false;
+      const entries = products.map(product => ({ product, variants: processFlowerVariants(product, { splitSmalls: true }) }));
+
+      this.items.forEach(item => {
+        if (item.handle && item.image && item.tier) return;
+        for (const entry of entries) {
+          const variant = entry.variants.find(candidate => String(candidate.id) === String(item.variantId));
+          if (!variant) continue;
+          if (!item.handle) item.handle = entry.product.handle || '';
+          if (!item.image) item.image = pickImage(entry.product, variant, entry.variants) || '';
+          if (!item.tier) {
+            item.tier = variant.correctedTier || '';
+            item.baseTier = variant.baseTier || '';
+            item.variantTitle = formatWeight(variant.correctedWeight);
+          }
+          if (!item.variantTitle) item.variantTitle = formatWeight(variant.correctedWeight);
+          if (!item.productTitle) item.productTitle = cleanProductTitle(entry.product);
+          if (Number.isFinite(variant.priceNumber) && variant.priceNumber > 0) item.price = variant.priceNumber;
+          changed = true;
+          break;
+        }
+      });
+
+      if (changed) {
+        this.updateUI();
+        this.saveToLocalStorage();
+      }
+    },
+
     checkout() {
       if (!this.items.length) return;
       const cartPath = this.items
@@ -2094,7 +2390,8 @@
       sort: 'alpha-asc',
       stock: 'in-stock',
       sale: false,
-      groupTiers: true
+      groupTiers: true,
+      smallsTier: true
     };
   }
 
@@ -2110,9 +2407,6 @@
     const strainTypeFilter = $('#strain-type-filter');
     const weightFilter = $('#weight-filter');
     const sortFilter = $('#sort-filter');
-    const stockButton = $('#stock-filter');
-    const saleButton = $('#sale-filter');
-    const groupTiersButton = $('#group-tiers-filter');
 
     if (searchInput) searchInput.value = state.filters.search;
     if (clearSearch) clearSearch.hidden = !state.filters.search;
@@ -2120,47 +2414,14 @@
     setCustomSelectValues(strainTypeFilter, state.filters.strainTypes);
     setCustomSelectValues(weightFilter, state.filters.weights);
     if (sortFilter) { sortFilter.value = state.filters.sort; refreshSelectStyle(sortFilter, 'alpha-asc'); }
-
-    if (stockButton) {
-      const active = state.filters.stock === 'in-stock';
-      stockButton.classList.toggle('active', active);
-      stockButton.setAttribute('aria-pressed', String(active));
-    }
-    if (saleButton) {
-      const active = !!state.filters.sale;
-      saleButton.classList.toggle('active', active);
-      saleButton.setAttribute('aria-pressed', String(active));
-    }
-    if (groupTiersButton) {
-      const active = !!state.filters.groupTiers;
-      groupTiersButton.classList.toggle('active', active);
-      groupTiersButton.setAttribute('aria-pressed', String(active));
-    }
+    syncViewOptions();
   }
 
   function loadFlowerFilterState() {
     let saved = null;
     try {
-      const rawV2 = localStorage.getItem(FILTER_KEY);
-      if (rawV2) {
-        saved = JSON.parse(rawV2);
-      } else {
-        const rawOld = localStorage.getItem(LEGACY_FILTER_KEY);
-        if (rawOld) {
-          const old = JSON.parse(rawOld);
-          if (old && typeof old === 'object') {
-            saved = {
-              search: '',
-              tier: old.strainFilter || 'all',
-              strainType: old.strainTypeFilter || 'all',
-              weight: old.weightFilter || 'all',
-              sort: old.sortFilter || 'alpha-asc',
-              stock: old.stockFilter ? 'all' : 'in-stock',
-              sale: !!old.saleFilter
-            };
-          }
-        }
-      }
+      const raw = localStorage.getItem(FILTER_KEY);
+      if (raw) saved = JSON.parse(raw);
     } catch {
       saved = null;
     }
@@ -2183,6 +2444,9 @@
     if (!['alpha-asc', 'alpha-desc', 'price-asc', 'price-desc', 'date-desc', 'date-asc'].includes(filters.sort)) filters.sort = 'alpha-asc';
     if (!['in-stock', 'all'].includes(filters.stock)) filters.stock = 'in-stock';
     filters.sale = !!filters.sale;
+    // 28G Smalls is its own tier by default, including for filters saved before this option existed.
+    filters.smallsTier = filters.smallsTier !== false;
+    if (!filters.smallsTier) filters.tiers = filters.tiers.filter(tier => tier !== SMALLS_TIER);
     // Group Tiers is on by default. A saved choice counts only once it was saved with the new default.
     filters.groupTiers = saved && saved.defaultsVersion === FILTER_DEFAULTS_VERSION ? !!saved.groupTiers : true;
     filters.search = '';
@@ -2201,7 +2465,7 @@
   }
 
   function getFilteredFlowerVariants(product, filters = state.filters) {
-    let variants = processFlowerVariants(product);
+    let variants = processFlowerVariants(product, { splitSmalls: filters.smallsTier !== false });
     const tiers = Array.isArray(filters.tiers) ? filters.tiers : [];
     const weights = Array.isArray(filters.weights) ? filters.weights : [];
     if (tiers.length) variants = variants.filter(v => tiers.includes(v.correctedTier));
@@ -2224,30 +2488,40 @@
     return variants.find(v => v.correctedWeight === activeWeight) || variants[0];
   }
 
-  // Groups the filtered products by tier. Name and date sorts keep the grid
-  // order; price sorts show the lowest (or highest) price first inside each tier.
+  // Groups the filtered products by tier, with 28G Smalls first. Name and date sorts
+  // keep the grid order; price sorts show the lowest (or highest) price first inside
+  // each tier and also order the tiers by price: High to Low starts with the highest
+  // priced tier and Low to High starts with the lowest priced tier. The first card of
+  // a sorted tier is its highest (or lowest) price, so it sets the tier's place.
   function buildTierGroups(products) {
     const filters = state.filters;
     const sort = filters.sort;
+    const priceSort = sort === 'price-asc' || sort === 'price-desc';
+    const direction = sort === 'price-asc' ? 1 : -1;
+    const emptyPrice = sort === 'price-asc' ? Infinity : -Infinity;
+    const tierPrice = (product, tier) => {
+      const variant = getTierDefaultVariant(product, tier);
+      return variant ? variant.priceNumber : emptyPrice;
+    };
     const groups = [];
-    TIERS.forEach(tier => {
+    TIER_GROUP_ORDER.forEach(tier => {
       const members = products.filter(product =>
         getFilteredFlowerVariants(product, filters).some(variant => variant.correctedTier === tier)
       );
       if (!members.length) return;
-      if (sort === 'price-asc' || sort === 'price-desc') {
-        const direction = sort === 'price-asc' ? 1 : -1;
-        const emptyPrice = sort === 'price-asc' ? Infinity : -Infinity;
-        members.sort((a, b) => {
-          const variantA = getTierDefaultVariant(a, tier);
-          const variantB = getTierDefaultVariant(b, tier);
-          const priceA = variantA ? variantA.priceNumber : emptyPrice;
-          const priceB = variantB ? variantB.priceNumber : emptyPrice;
-          return direction * (priceA - priceB) || cleanProductTitle(a).localeCompare(cleanProductTitle(b));
-        });
+      if (priceSort) {
+        members.sort((a, b) =>
+          direction * (tierPrice(a, tier) - tierPrice(b, tier)) || cleanProductTitle(a).localeCompare(cleanProductTitle(b))
+        );
       }
       groups.push({ tier, products: members });
     });
+    if (priceSort) {
+      groups.sort((a, b) =>
+        direction * (tierPrice(a.products[0], a.tier) - tierPrice(b.products[0], b.tier)) ||
+        TIER_GROUP_ORDER.indexOf(a.tier) - TIER_GROUP_ORDER.indexOf(b.tier)
+      );
+    }
     return groups;
   }
 
@@ -2273,7 +2547,7 @@
     const query = filters.search.trim().toLowerCase();
 
     const filtered = state.products.filter(product => {
-      const allVariants = processFlowerVariants(product);
+      const allVariants = processFlowerVariants(product, { splitSmalls: filters.smallsTier !== false });
       if (!allVariants.length) return false;
 
       const variants = getFilteredFlowerVariants(product, filters);
@@ -2565,6 +2839,7 @@
         variantId: currentVariant.id,
         variantTitle: formatWeight(currentVariant.correctedWeight),
         tier: currentVariant.correctedTier,
+        baseTier: currentVariant.baseTier,
         price: currentVariant.priceNumber,
         image: currentImageSrc,
         button: addButton
@@ -2626,13 +2901,15 @@
     if (state.filters.groupTiers) {
       const fragment = document.createDocumentFragment();
       let cardIndex = 0;
+      // While a search is active, keep every matching product visible, even in a closed panel.
+      const searching = !!state.filters.search.trim();
       buildTierGroups(products).forEach(({ tier, products: members }) => {
         const section = document.createElement('section');
         section.className = 'tier-group';
         section.dataset.tier = tier;
-        const collapsed = state.collapsedTiers.has(tier);
+        const collapsed = !searching && state.collapsedTiers.has(tier);
         section.classList.toggle('is-collapsed', collapsed);
-        const bodyId = `tier-group-body-${tier.toLowerCase()}`;
+        const bodyId = `tier-group-body-${tierSlug(tier)}`;
         section.innerHTML = `
           <button type="button" class="tier-group-header" aria-expanded="${collapsed ? 'false' : 'true'}" aria-controls="${bodyId}">
             <span class="tier-group-heading">
@@ -2657,6 +2934,9 @@
         header.addEventListener('click', () => {
           const isCollapsed = section.classList.toggle('is-collapsed');
           header.setAttribute('aria-expanded', String(!isCollapsed));
+          // While a search is active, panels only fold for that view. The saved open or
+          // closed choice is kept for when the search is cleared.
+          if (searching) return;
           if (isCollapsed) state.collapsedTiers.add(tier);
           else state.collapsedTiers.delete(tier);
           saveCollapsedTiers();
@@ -2694,9 +2974,8 @@
     const strainTypeFilter = $('#strain-type-filter');
     const weightFilter = $('#weight-filter');
     const sortFilter = $('#sort-filter');
-    const stockButton = $('#stock-filter');
-    const saleButton = $('#sale-filter');
-    const groupTiersButton = $('#group-tiers-filter');
+
+    initViewOptions();
 
     const apply = (persist = true) => {
       if (persist) saveFlowerFilterState();
@@ -2742,30 +3021,6 @@
       sortFilter.addEventListener('change', () => {
         state.filters.sort = sortFilter.value;
         refreshSelectStyle(sortFilter, 'alpha-asc');
-        apply();
-      });
-    }
-
-    if (stockButton) {
-      stockButton.addEventListener('click', () => {
-        state.filters.stock = state.filters.stock === 'in-stock' ? 'all' : 'in-stock';
-        syncFlowerFilterInputs();
-        apply();
-      });
-    }
-
-    if (saleButton) {
-      saleButton.addEventListener('click', () => {
-        state.filters.sale = !state.filters.sale;
-        syncFlowerFilterInputs();
-        apply();
-      });
-    }
-
-    if (groupTiersButton) {
-      groupTiersButton.addEventListener('click', () => {
-        state.filters.groupTiers = !state.filters.groupTiers;
-        syncFlowerFilterInputs();
         apply();
       });
     }
@@ -3763,14 +4018,16 @@
     const weights = currentSettings.notificationWeights && currentSettings.notificationWeights.length
       ? currentSettings.notificationWeights
       : ['all'];
-    return (tiers.includes('all') || tiers.includes(variant.correctedTier)) &&
-           (weights.includes('all') || weights.includes(variant.correctedWeight));
+    // A 28G Smalls variant matches both its own tier and its base tier (Essential, Preferred or Supreme).
+    const tierMatch = tiers.includes('all') || tiers.includes(variant.correctedTier) ||
+      (variant.correctedTier === SMALLS_TIER && tiers.includes(variant.baseTier));
+    return tierMatch && (weights.includes('all') || weights.includes(variant.correctedWeight));
   }
 
   function productMatchesNotificationFilters(product) {
     const specific = currentSettings.specificProducts || [];
     if (specific.length) return isSpecificNotificationProduct(product);
-    return processFlowerVariants(product).some(variant => variantMatchesNotificationFilters(variant));
+    return processFlowerVariants(product, { splitSmalls: true }).some(variant => variantMatchesNotificationFilters(variant));
   }
 
   function detectProductChanges(oldProducts, newProducts) {
@@ -3791,8 +4048,8 @@
         const oldProduct = oldByHandle.get(newProduct.handle);
         if (!oldProduct || !productMatchesNotificationFilters(newProduct)) return;
 
-        const oldVariants = processFlowerVariants(oldProduct);
-        const newVariants = processFlowerVariants(newProduct);
+        const oldVariants = processFlowerVariants(oldProduct, { splitSmalls: true });
+        const newVariants = processFlowerVariants(newProduct, { splitSmalls: true });
         const changedVariants = [];
         const variantKey = variant => `${variant.correctedTier}|${variant.correctedWeight}`;
         const newVariantKeys = new Set(newVariants.map(variantKey));
@@ -3858,7 +4115,7 @@
     const filteredNew = currentSettings.notifyNew
       ? changes.new.filter(product =>
           isSpecificNotificationProduct(product) ||
-          processFlowerVariants(product).some(variant => variantMatchesNotificationFilters(variant, product))
+          processFlowerVariants(product, { splitSmalls: true }).some(variant => variantMatchesNotificationFilters(variant, product))
         )
       : [];
 
@@ -3874,7 +4131,7 @@
     const filteredRemoved = currentSettings.notifyRemoved
       ? changes.removed.filter(product =>
           isSpecificNotificationProduct(product) ||
-          processFlowerVariants(product).some(variant => variantMatchesNotificationFilters(variant, product))
+          processFlowerVariants(product, { splitSmalls: true }).some(variant => variantMatchesNotificationFilters(variant, product))
         )
       : [];
 
@@ -3885,7 +4142,7 @@
     if (filteredNew.length) {
       message += `🌟 NEW PRODUCTS (${filteredNew.length}) 🌟\n\n`;
       filteredNew.forEach(product => {
-        const matchingVariants = processFlowerVariants(product).filter(variant => variantMatchesNotificationFilters(variant, product));
+        const matchingVariants = processFlowerVariants(product, { splitSmalls: true }).filter(variant => variantMatchesNotificationFilters(variant, product));
         message += `🌿 ${cleanProductTitle(product)}\n`;
         matchingVariants.forEach(variant => {
           message += `   • ${variant.correctedTier} ${formatWeight(variant.correctedWeight)}\n`;
@@ -3948,7 +4205,7 @@
     if (filteredRemoved.length) {
       message += `🚫 REMOVED PRODUCTS (${filteredRemoved.length}) 🚫\n\n`;
       filteredRemoved.forEach(product => {
-        const matchingVariants = processFlowerVariants(product).filter(variant => variantMatchesNotificationFilters(variant, product));
+        const matchingVariants = processFlowerVariants(product, { splitSmalls: true }).filter(variant => variantMatchesNotificationFilters(variant, product));
         message += `❌ ${cleanProductTitle(product)}\n`;
         matchingVariants.forEach(variant => {
           message += `   • ${variant.correctedTier} ${formatWeight(variant.correctedWeight)}\n`;
@@ -4130,6 +4387,7 @@
       state.products = cached.products;
       setLoading(false);
       renderFlower();
+      virtualCart.enrichFromProducts(state.products);
       initUpdateChecker(cached.products);
       if (Date.now() - cached.time > CACHE_DURATION) refreshFlowerInBackground();
       return;
@@ -4141,6 +4399,7 @@
       state.products = freshProducts;
       setLoading(false);
       renderFlower();
+      virtualCart.enrichFromProducts(state.products);
       initUpdateChecker(freshProducts);
     } catch (error) {
       console.error('Initial flower load failed:', error);
@@ -4285,19 +4544,6 @@
     window.scrollTo({ top: 0, behavior: motionDisabled() ? 'auto' : 'smooth' });
   }
 
-  // When the toggle buttons sit on their own row, let that row span the full bar so
-  // the back-to-top button inside it stays at the far right.
-  function syncFilterRows() {
-    const bar = $('#filters');
-    const toggles = bar ? $('.filter-toggles', bar) : null;
-    if (!toggles) return;
-    const search = $('.search-box', bar);
-    toggles.classList.remove('is-own-row');
-    if (search && toggles.getBoundingClientRect().top > search.getBoundingClientRect().top + 8) {
-      toggles.classList.add('is-own-row');
-    }
-  }
-
   // Keep settings and the shared check countdown in sync with other open tabs and pages.
   function initStorageSync() {
     window.addEventListener('storage', event => {
@@ -4341,15 +4587,9 @@
     const filtersTopButton = $('#filters-back-to-top');
     if (filtersTopButton) filtersTopButton.addEventListener('click', scrollPageToTop);
     window.addEventListener('scroll', scheduleFilterTopUpdate, { passive: true });
-    window.addEventListener('resize', () => {
-      scheduleFilterTopUpdate();
-      syncFilterRows();
-    });
+    window.addEventListener('resize', scheduleFilterTopUpdate);
     const filterBar = $('#filters');
-    const refreshFilterLayout = () => {
-      syncFilterRows();
-      scheduleFilterTopUpdate();
-    };
+    const refreshFilterLayout = () => scheduleFilterTopUpdate();
     if (filterBar && typeof ResizeObserver === 'function') {
       new ResizeObserver(refreshFilterLayout).observe(filterBar);
     }
@@ -4444,6 +4684,7 @@
   }
 
   async function init() {
+    cleanupLegacyStorage();
     loadSettings();
     syncViewportMetrics();
     // The page scrollbar appears once the product grid renders, so watch the
