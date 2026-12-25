@@ -9,7 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,600;0,700;0,800;1,600;1,700;1,800;1,900&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=3.3.0">
+  <link rel="stylesheet" href="style.css?v=3.4.0">
   <script>
     (function () {
       try {
@@ -263,6 +263,10 @@
                 <span class="toggle-switch" aria-hidden="true"></span>
               </label>
             </div>
+            <div class="settings-info-box">
+              <div class="info-box-title">In-Browser Notifications</div>
+              <p class="info-box-text">A panel in the bottom-left corner shows what changed since your last visit. When the refresh timer reaches 0:00, the check shows what it found, or "No changes". These notifications use the Notification Events switches, and flower changes also follow the Notification Filters and Specific Products settings. Merchandise has no tier or weight filters. Removed products are never listed.</p>
+            </div>
           </div>
 
           <div class="settings-section">
@@ -422,9 +426,11 @@
     <span id="status-message"></span>
     <button id="retry-button" class="retry-button" type="button">Retry</button>
   </div>
+  <!-- In-Browser Notification Panel -->
+  <div id="browser-notification" class="browser-notification" role="status" aria-live="polite" aria-label="Product notifications" hidden></div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="coa.js?v=3.3.0"></script>
-  <script src="app.js?v=3.3.0"></script>
+  <script src="coa.js?v=3.4.0"></script>
+  <script src="app.js?v=3.4.0"></script>
 </body>
 </html>

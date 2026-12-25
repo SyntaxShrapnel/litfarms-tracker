@@ -149,7 +149,7 @@ a {
   /* Overhang one full tile plus 20px so the drifting layer always covers the header. */
   inset: calc(var(--tile-size) * -1 - 20px);
   z-index: 0;
-  background: url("assets/litfarms-monogram-tile.png?v=3.3.0") repeat 0 0;
+  background: url("assets/litfarms-monogram-tile.png?v=3.4.0") repeat 0 0;
   background-size: var(--tile-size) var(--tile-size);
   opacity: 0.6;
   pointer-events: none;
@@ -1346,7 +1346,7 @@ a {
   /* Overhang one full tile plus 20px so the drifting layer always covers the header. */
   inset: calc(var(--tile-size) * -1 - 20px);
   z-index: 0;
-  background: url("assets/litfarms-monogram-tile.png?v=3.3.0") repeat 0 0;
+  background: url("assets/litfarms-monogram-tile.png?v=3.4.0") repeat 0 0;
   background-size: var(--tile-size) var(--tile-size);
   /* Darker than the 0.6 top bar and footer tiles, so those stand out more. */
   opacity: 0.44;
@@ -2525,6 +2525,13 @@ select.settings-input {
   font-weight: 600;
 }
 
+.info-box-text {
+  margin: 0;
+  color: #989898;
+  font-size: 11px;
+  line-height: 1.65;
+}
+
 /* Product selector */
 .settings-products-header {
   display: flex;
@@ -3598,6 +3605,383 @@ select.settings-input {
 }
 
 /* ==========================================================================
+   In-browser notification panel (bottom-left)
+   ========================================================================== */
+
+.browser-notification {
+  position: fixed;
+  left: 20px;
+  bottom: 20px;
+  z-index: 900;
+  display: flex;
+  flex-direction: column;
+  width: min(384px, calc(100vw - 40px));
+  max-height: min(68vh, 540px);
+  background: #0e0e0e;
+  border: 1px solid #2c2c2c;
+  border-left: 3px solid var(--accent);
+  border-radius: 10px;
+  box-shadow: 0 20px 52px rgba(0, 0, 0, 0.66), 0 2px 10px rgba(0, 0, 0, 0.4);
+  color: var(--text);
+  font-family: var(--font-body);
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate3d(0, 16px, 0);
+  transition: opacity 200ms ease, transform 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.browser-notification.is-visible {
+  opacity: 1;
+  pointer-events: auto;
+  transform: none;
+}
+
+.browser-notification.tone-none {
+  border-left-color: var(--success);
+}
+
+.browser-notification.tone-error {
+  border-left-color: var(--warning);
+}
+
+.bn-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 10px 11px 13px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.045), rgba(255, 255, 255, 0) 85%);
+  border-bottom: 1px solid #1f1f1f;
+}
+
+.bn-icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  margin-top: 1px;
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent);
+  border-radius: 50%;
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+}
+
+.bn-icon svg {
+  display: block;
+  width: 15px;
+  height: 15px;
+}
+
+.browser-notification.tone-none .bn-icon {
+  border-color: rgba(46, 204, 113, 0.4);
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.browser-notification.tone-error .bn-icon {
+  border-color: rgba(251, 191, 36, 0.4);
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.bn-heading {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.bn-title {
+  margin: 0;
+  color: #fff;
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-style: italic;
+  font-weight: 800;
+  letter-spacing: 0.015em;
+  line-height: 1.08;
+  text-transform: uppercase;
+  overflow-wrap: anywhere;
+}
+
+.bn-subtitle {
+  margin: 3px 0 0;
+  color: var(--text-muted);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.09em;
+  line-height: 1.4;
+  text-transform: uppercase;
+}
+
+.bn-close {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  color: #9a9a9a;
+  cursor: pointer;
+  transition: background var(--transition), border-color var(--transition), color var(--transition);
+}
+
+.bn-close svg {
+  display: block;
+  width: 13px;
+  height: 13px;
+}
+
+.bn-close:hover {
+  background: #1d1d1d;
+  border-color: #333;
+  color: #fff;
+}
+
+.bn-close:focus-visible {
+  outline: 2px solid var(--accent-hover);
+  outline-offset: 1px;
+}
+
+.bn-body {
+  padding: 10px 14px 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-color: #3a3a3a transparent;
+  scrollbar-width: thin;
+}
+
+.bn-section + .bn-section {
+  margin-top: 11px;
+  padding-top: 10px;
+  border-top: 1px solid #1f1f1f;
+}
+
+.bn-section-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 0 3px;
+  color: var(--text-soft);
+  font-family: var(--font-body);
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.11em;
+  line-height: 1.35;
+  text-transform: uppercase;
+}
+
+.bn-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 16px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-hover);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+.bn-products,
+.bn-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bn-product {
+  padding: 6px 0 5px;
+}
+
+.bn-product + .bn-product {
+  border-top: 1px solid #191919;
+}
+
+.bn-product-name {
+  margin: 0;
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.bn-summary {
+  margin: 2px 0 0;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.bn-change-group {
+  margin-top: 6px;
+}
+
+.bn-change-group:first-of-type {
+  margin-top: 5px;
+}
+
+.bn-group-title {
+  margin: 0 0 2px;
+  color: var(--text-muted);
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.1em;
+  line-height: 1.4;
+  text-transform: uppercase;
+}
+
+.bn-group-title.new {
+  color: var(--accent-hover);
+}
+
+.bn-group-title.in {
+  color: var(--success);
+}
+
+.bn-group-title.out {
+  color: var(--danger);
+}
+
+.bn-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.bn-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 10px;
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.bn-row-label {
+  color: #dedede;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.bn-row-value {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  color: #cfcfcf;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.bn-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  line-height: 1.5;
+  text-transform: uppercase;
+}
+
+.bn-badge.in {
+  background: var(--success-soft);
+  border-color: rgba(46, 204, 113, 0.38);
+  color: var(--success);
+}
+
+.bn-badge.out {
+  background: var(--danger-soft);
+  border-color: rgba(255, 90, 90, 0.38);
+  color: var(--danger);
+}
+
+.bn-was {
+  color: var(--text-muted);
+}
+
+.bn-arrow {
+  color: var(--text-faint);
+}
+
+.bn-now {
+  color: #fff;
+  font-weight: 700;
+}
+
+.bn-delta {
+  padding: 1px 5px;
+  border-radius: 999px;
+  font-size: 8.5px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+}
+
+.bn-delta.down {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.bn-delta.up {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.bn-note {
+  color: var(--text-muted);
+  font-size: 9.5px;
+  font-weight: 600;
+}
+
+.bn-more {
+  color: var(--text-muted);
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.bn-empty-text {
+  margin: 0;
+  color: var(--text-soft);
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+
+@media (max-width: 480px) {
+  .browser-notification {
+    left: 10px;
+    right: 10px;
+    bottom: 74px;
+    width: auto;
+    max-height: min(50vh, 420px);
+  }
+
+  .bn-close {
+    width: 40px;
+    height: 40px;
+  }
+
+  .bn-close svg {
+    width: 16px;
+    height: 16px;
+  }
+}
+
+/* ==========================================================================
    Responsive
    ========================================================================== */
 
@@ -4211,7 +4595,7 @@ select.settings-input {
   /* Overhang one full tile plus 20px so the drifting layer always covers the footer. */
   inset: calc(var(--tile-size) * -1 - 20px);
   z-index: 0;
-  background: url("assets/litfarms-monogram-tile.png?v=3.3.0") repeat 0 0;
+  background: url("assets/litfarms-monogram-tile.png?v=3.4.0") repeat 0 0;
   background-size: var(--tile-size) var(--tile-size);
   opacity: 0.6;
   pointer-events: none;

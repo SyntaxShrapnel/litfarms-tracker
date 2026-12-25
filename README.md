@@ -106,6 +106,13 @@ This is an independent, unofficial project and is not affiliated with, endorsed 
 - Multiple notification methods:
   - Mobile app notifications via Ntfy
   - Email notifications
+  - In-browser notifications in a panel at the bottom-left corner of both pages
+- In-browser notification panel:
+  - On page load, when the saved cache is more than 60 seconds old, fresh data is compared with the cache and the panel lists what changed since your last visit: new products, new variants, stock changes, and price changes
+  - When the refresh timer reaches 0:00, the panel shows what the check found, or **No changes** when nothing changed, or **Check failed** when LitFarms cannot be reached
+  - Flower changes show the tier and weight of each variant; merchandise changes show the option name (for example a color or size)
+  - The panel follows the same Notification Events switches as app and email notifications, and flower changes also follow the Notification Filters and Specific Products settings. Merchandise has no tier or weight filters. Removed products are not shown in the panel
+  - The close button or the Escape key dismisses the panel, and **No changes** closes on its own after a few seconds
 - Granular notification settings:
   - Select specific products to monitor
   - Filter by product tiers
@@ -134,7 +141,7 @@ This is an independent, unofficial project and is not affiliated with, endorsed 
 ### GitHub Pages
 This folder is ready to publish as a GitHub Pages site. All links and asset paths are relative, so the pages and local assets load from the `/litfarms-tracker/` subfolder. The empty `.nojekyll` file stops GitHub Pages from running Jekyll on the files.
 
-When you change `style.css`, `app.js`, `coa.js`, or `assets/litfarms-monogram-tile.png`, also change the `?v=3.3.0` version text on the links and scripts in `index.html` and `merch.html`, and on the tile URL in `style.css`. GitHub Pages caches files for 10 minutes, and the new version text makes browsers load the new files at once.
+When you change `style.css`, `app.js`, `coa.js`, or `assets/litfarms-monogram-tile.png`, also change the `?v=3.4.0` version text on the links and scripts in `index.html` and `merch.html`, and on the tile URL in `style.css`. GitHub Pages caches files for 10 minutes, and the new version text makes browsers load the new files at once.
 
 To publish from a fork or a copy of this repository:
 1. Open the repository on GitHub and go to **Settings → Pages**
@@ -143,6 +150,8 @@ To publish from a fork or a copy of this repository:
 4. After the first build finishes, open `https://<user>.github.io/<repository>/`. For this repository the address is `https://syntaxshrapnel.github.io/litfarms-tracker/`
 
 ### Setting Up Notifications
+
+In-browser notifications work with no setup on both pages. The steps below set up app and email notifications.
 
 #### Mobile App Notifications
 1. Download the Ntfy app:
@@ -170,7 +179,7 @@ To publish from a fork or a copy of this repository:
 4. Choose notification types:
    - New products
    - Stock changes
-   - Removed products
+   - Removed products (app and email notifications only; the in-browser panel never lists removed products)
 5. Optionally select specific products to track:
    - Use the search box to find products
    - Check/uncheck products to monitor

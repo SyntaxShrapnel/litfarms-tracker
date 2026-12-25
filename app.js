@@ -4030,6 +4030,18 @@
     return processFlowerVariants(product, { splitSmalls: true }).some(variant => variantMatchesNotificationFilters(variant));
   }
 
+  // A product can list the same tier and weight slot more than once (for example 28G Smalls
+  // under Essential, Preferred, and Supreme all map to the 28G Smalls slot). The card shows
+  // the first variant of each slot, so notifications use that variant too.
+  function firstVariantBySlot(product) {
+    const slots = new Map();
+    processFlowerVariants(product, { splitSmalls: true }).forEach(variant => {
+      const key = `${variant.correctedTier}|${variant.correctedWeight}`;
+      if (!slots.has(key)) slots.set(key, variant);
+    });
+    return slots;
+  }
+
   function detectProductChanges(oldProducts, newProducts) {
     const changes = { new: [], stockChanged: [], removed: [] };
     const oldByHandle = new Map(oldProducts.map(product => [product.handle, product]));
@@ -4048,15 +4060,13 @@
         const oldProduct = oldByHandle.get(newProduct.handle);
         if (!oldProduct || !productMatchesNotificationFilters(newProduct)) return;
 
-        const oldVariants = processFlowerVariants(oldProduct, { splitSmalls: true });
-        const newVariants = processFlowerVariants(newProduct, { splitSmalls: true });
+        const oldVariants = firstVariantBySlot(oldProduct);
+        const newVariants = firstVariantBySlot(newProduct);
         const changedVariants = [];
-        const variantKey = variant => `${variant.correctedTier}|${variant.correctedWeight}`;
-        const newVariantKeys = new Set(newVariants.map(variantKey));
 
-        // Variants that disappear or drop to a $0.00 price are no longer in stock.
-        oldVariants.forEach(oldVariant => {
-          if (newVariantKeys.has(variantKey(oldVariant)) || !oldVariant.available) return;
+        // Slots that disappear or drop to a $0.00 price are no longer in stock.
+        oldVariants.forEach((oldVariant, key) => {
+          if (newVariants.has(key) || !oldVariant.available) return;
           changedVariants.push({
             ...oldVariant,
             priceNumber: 0,
@@ -4068,10 +4078,8 @@
           });
         });
 
-        newVariants.forEach(newVariant => {
-          const oldVariant = oldVariants.find(v =>
-            v.correctedTier === newVariant.correctedTier && v.correctedWeight === newVariant.correctedWeight
-          );
+        newVariants.forEach((newVariant, key) => {
+          const oldVariant = oldVariants.get(key);
 
           if (!oldVariant) {
             changedVariants.push({ ...newVariant, isNewVariant: true });
@@ -4107,11 +4115,8 @@
     return changes;
   }
 
-  async function handleChanges(changes) {
-    const appEnabled = !!currentSettings.ntfyAppEnabled;
-    const emailEnabled = !!currentSettings.ntfyEmailEnabled;
-    if (!appEnabled && !emailEnabled) return;
-
+  // Applies the Notification Filters and Notification Events settings to detected flower changes.
+  function filterNotificationChanges(changes) {
     const filteredNew = currentSettings.notifyNew
       ? changes.new.filter(product =>
           isSpecificNotificationProduct(product) ||
@@ -4135,6 +4140,16 @@
         )
       : [];
 
+    return { new: filteredNew, stockChanged: filteredStock, removed: filteredRemoved };
+  }
+
+  async function handleChanges(changes) {
+    const appEnabled = !!currentSettings.ntfyAppEnabled;
+    const emailEnabled = !!currentSettings.ntfyEmailEnabled;
+    if (!appEnabled && !emailEnabled) return;
+
+    const { new: filteredNew, stockChanged: filteredStock, removed: filteredRemoved } = filterNotificationChanges(changes);
+
     if (!filteredNew.length && !filteredStock.length && !filteredRemoved.length) return;
 
     let message = '';
@@ -4142,7 +4157,7 @@
     if (filteredNew.length) {
       message += `🌟 NEW PRODUCTS (${filteredNew.length}) 🌟\n\n`;
       filteredNew.forEach(product => {
-        const matchingVariants = processFlowerVariants(product, { splitSmalls: true }).filter(variant => variantMatchesNotificationFilters(variant, product));
+        const matchingVariants = Array.from(firstVariantBySlot(product).values()).filter(variant => variantMatchesNotificationFilters(variant, product));
         message += `🌿 ${cleanProductTitle(product)}\n`;
         matchingVariants.forEach(variant => {
           message += `   • ${variant.correctedTier} ${formatWeight(variant.correctedWeight)}\n`;
@@ -4205,7 +4220,7 @@
     if (filteredRemoved.length) {
       message += `🚫 REMOVED PRODUCTS (${filteredRemoved.length}) 🚫\n\n`;
       filteredRemoved.forEach(product => {
-        const matchingVariants = processFlowerVariants(product, { splitSmalls: true }).filter(variant => variantMatchesNotificationFilters(variant, product));
+        const matchingVariants = Array.from(firstVariantBySlot(product).values()).filter(variant => variantMatchesNotificationFilters(variant, product));
         message += `❌ ${cleanProductTitle(product)}\n`;
         matchingVariants.forEach(variant => {
           message += `   • ${variant.correctedTier} ${formatWeight(variant.correctedWeight)}\n`;
@@ -4225,6 +4240,346 @@
     }
   }
 
+  /* ------------------------------------------------------------------------
+     In-browser notifications (bottom-left panel)
+     ------------------------------------------------------------------------ */
+
+  const BROWSER_NOTIFICATION_MAX_ROWS = 5;
+  const BROWSER_NOTIFICATION_OK_HIDE_MS = 5000;
+  const BROWSER_NOTIFICATION_ERROR_HIDE_MS = 8000;
+  const BROWSER_NOTIFICATION_ICONS = {
+    bell: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>',
+    check: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg>',
+    alert: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4"></path><path d="M12 17h.01"></path><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path></svg>'
+  };
+  const BROWSER_NOTIFICATION_CLOSE_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg>';
+
+  let browserNotificationAutoTimer = null;
+  let browserNotificationHideTimer = null;
+  let browserNotificationShowFrame = null;
+  let browserNotificationReturnFocus = null;
+
+  function dataKindLabel(kind) {
+    return kind === 'merch' ? 'Merchandise' : 'Flower';
+  }
+
+  function formatBrowserNotificationTime(date = new Date()) {
+    try {
+      return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    } catch {
+      return '';
+    }
+  }
+
+  // Label for one option in the panel: tier and weight for flower, option values for merchandise.
+  function browserVariantLabel(kind, variant) {
+    if (kind === 'merch') return variant.label || 'Option';
+    if (variant.correctedTier === SMALLS_TIER) return SMALLS_TIER;
+    return `${variant.correctedTier || ''} ${formatWeight(variant.correctedWeight)}`.trim();
+  }
+
+  function merchVariantChangeLabel(product, variant) {
+    const options = getMerchOptions(product);
+    const values = getVariantOptionValues(variant).map(value => String(value ?? '').trim());
+    const isGeneric = value => !value || /^(one size|onesize|os|default title)$/i.test(value);
+    const parts = [];
+    values.forEach((value, index) => {
+      if (isGeneric(value)) return;
+      const option = options[index];
+      // A single-value option adds no information when the product has other options.
+      if (option && option.values.length <= 1 && options.length > 1) return;
+      parts.push(value);
+    });
+    if (!parts.length) {
+      const fallback = values.find(value => !isGeneric(value));
+      if (fallback) parts.push(fallback);
+    }
+    return parts.join(' / ');
+  }
+
+  // Merchandise changes for the panel: new products, new options, stock changes, and price changes.
+  function detectMerchChanges(oldProducts, newProducts) {
+    const changes = { new: [], stockChanged: [] };
+    const oldByHandle = new Map(oldProducts.map(product => [product.handle, product]));
+    const priceOf = variant => {
+      const value = parseFloat(variant && variant.price);
+      return Number.isFinite(value) ? value : 0;
+    };
+
+    if (currentSettings.notifyNew) {
+      newProducts.forEach(product => {
+        if (!oldByHandle.has(product.handle)) changes.new.push(product);
+      });
+    }
+
+    if (currentSettings.notifyStock) {
+      newProducts.forEach(newProduct => {
+        const oldProduct = oldByHandle.get(newProduct.handle);
+        if (!oldProduct) return;
+
+        const oldVariants = new Map((oldProduct.variants || []).map(variant => [String(variant.id), variant]));
+        const newVariants = new Map((newProduct.variants || []).map(variant => [String(variant.id), variant]));
+        const changedVariants = [];
+
+        // Options that disappear from the list are treated as out of stock.
+        (oldProduct.variants || []).forEach(oldVariant => {
+          if (newVariants.has(String(oldVariant.id)) || !oldVariant.available) return;
+          changedVariants.push({
+            ...oldVariant,
+            label: merchVariantChangeLabel(oldProduct, oldVariant),
+            priceNumber: 0,
+            available: false,
+            oldPrice: priceOf(oldVariant),
+            oldAvailable: true,
+            isRemovedVariant: true
+          });
+        });
+
+        (newProduct.variants || []).forEach(newVariant => {
+          const oldVariant = oldVariants.get(String(newVariant.id));
+          const priceNumber = priceOf(newVariant);
+          const available = !!newVariant.available;
+          const label = merchVariantChangeLabel(newProduct, newVariant);
+          if (!oldVariant) {
+            changedVariants.push({ ...newVariant, label, priceNumber, available, isNewVariant: true });
+            return;
+          }
+          const oldPrice = priceOf(oldVariant);
+          const oldAvailable = !!oldVariant.available;
+          const availabilityChanged = oldAvailable !== available;
+          const priceChanged = oldPrice !== priceNumber && (oldAvailable || available);
+          if (availabilityChanged || priceChanged) {
+            changedVariants.push({ ...newVariant, label, priceNumber, available, oldPrice, oldAvailable });
+          }
+        });
+
+        if (changedVariants.length) changes.stockChanged.push({ ...newProduct, changedVariants });
+      });
+    }
+
+    return changes;
+  }
+
+  function hasBrowserChanges(changes) {
+    return Boolean(changes && (changes.new.length || changes.stockChanged.length));
+  }
+
+  function browserBadgeHtml(available) {
+    return `<span class="bn-badge ${available ? 'in' : 'out'}">${available ? 'In stock' : 'Out of stock'}</span>`;
+  }
+
+  function browserRowHtml(label, valueHtml) {
+    return `<li class="bn-row"><span class="bn-row-label">${escapeHtml(label)}</span><span class="bn-row-value">${valueHtml}</span></li>`;
+  }
+
+  function browserListHtml(rows) {
+    const shown = rows.slice(0, BROWSER_NOTIFICATION_MAX_ROWS);
+    const extra = rows.length - shown.length;
+    return `<ul class="bn-list">${shown.join('')}${extra > 0 ? `<li class="bn-more">+${extra} more</li>` : ''}</ul>`;
+  }
+
+  function browserSectionTitleHtml(title, count) {
+    return `<h3 class="bn-section-title"><span>${escapeHtml(title)}</span><span class="bn-count">${count}</span></h3>`;
+  }
+
+  function merchNewProductSummary(product) {
+    const variants = product.variants || [];
+    const prices = variants.map(variant => parseFloat(variant.price)).filter(Number.isFinite);
+    const count = variants.length;
+    const parts = [];
+    if (prices.length) {
+      const min = Math.min(...prices);
+      const max = Math.max(...prices);
+      parts.push(max > min ? `${formatPrice(min)} – ${formatPrice(max)}` : formatPrice(min));
+    }
+    if (count) parts.push(`${count} ${count === 1 ? 'option' : 'options'}`);
+    return parts.join(' · ');
+  }
+
+  function browserNewProductsHtml(products, kind) {
+    const items = products.map(product => {
+      const name = escapeHtml(cleanProductTitle(product) || product.title || 'Untitled product');
+      if (kind === 'merch') {
+        const summary = merchNewProductSummary(product);
+        return `<li class="bn-product"><p class="bn-product-name">${name}</p>${summary ? `<p class="bn-summary">${escapeHtml(summary)}</p>` : ''}</li>`;
+      }
+      const variants = Array.from(firstVariantBySlot(product).values())
+        .filter(variant => variantMatchesNotificationFilters(variant, product));
+      const rows = variants.map(variant => browserRowHtml(
+        browserVariantLabel('flower', variant),
+        `${formatPrice(variant.priceNumber)} ${browserBadgeHtml(variant.available)}`
+      ));
+      return `<li class="bn-product"><p class="bn-product-name">${name}</p>${rows.length ? browserListHtml(rows) : ''}</li>`;
+    });
+    return `<section class="bn-section">${browserSectionTitleHtml('New products', products.length)}<ul class="bn-products">${items.join('')}</ul></section>`;
+  }
+
+  function browserStockChangeGroupHtml(title, tone, rows) {
+    if (!rows.length) return '';
+    return `<div class="bn-change-group"><p class="bn-group-title ${tone}">${escapeHtml(title)}</p>${browserListHtml(rows)}</div>`;
+  }
+
+  function browserStockChangesHtml(products, kind) {
+    const items = products.map(product => {
+      const name = escapeHtml(cleanProductTitle(product) || product.title || 'Untitled product');
+      const variants = product.changedVariants || [];
+      const labelFor = variant => browserVariantLabel(kind, variant);
+      const newVariants = variants.filter(variant => variant.isNewVariant);
+      const nowInStock = variants.filter(variant => !variant.isNewVariant && variant.oldAvailable === false && variant.available === true);
+      const nowOutOfStock = variants.filter(variant => !variant.isNewVariant && variant.oldAvailable === true && variant.available === false);
+      const priceChanges = variants.filter(variant => !variant.isNewVariant && !variant.isRemovedVariant && typeof variant.oldPrice === 'number' && variant.priceNumber !== variant.oldPrice);
+
+      const groups = [
+        browserStockChangeGroupHtml('New variants', 'new', newVariants.map(variant =>
+          browserRowHtml(labelFor(variant), `${formatPrice(variant.priceNumber)} ${browserBadgeHtml(variant.available)}`)
+        )),
+        browserStockChangeGroupHtml('Back in stock', 'in', nowInStock.map(variant =>
+          browserRowHtml(labelFor(variant), formatPrice(variant.priceNumber))
+        )),
+        browserStockChangeGroupHtml('Out of stock', 'out', nowOutOfStock.map(variant => {
+          const price = variant.priceNumber > 0 ? variant.priceNumber : variant.oldPrice;
+          const note = variant.isRemovedVariant ? ' <span class="bn-note">No longer listed</span>' : '';
+          return browserRowHtml(labelFor(variant), `${formatPrice(price)}${note}`);
+        })),
+        browserStockChangeGroupHtml('Price changes', '', priceChanges.map(variant => {
+          const difference = variant.oldPrice - variant.priceNumber;
+          const tone = difference > 0 ? 'down' : 'up';
+          const delta = `${difference > 0 ? '↓' : '↑'} ${formatPrice(Math.abs(difference))}`;
+          const valueHtml = `<span class="bn-was">Was ${formatPrice(variant.oldPrice)}</span><span class="bn-arrow" aria-hidden="true">→</span><span class="bn-now">${formatPrice(variant.priceNumber)}</span><span class="bn-delta ${tone}">${delta}</span>`;
+          return browserRowHtml(labelFor(variant), valueHtml);
+        }))
+      ];
+
+      return `<li class="bn-product"><p class="bn-product-name">${name}</p>${groups.join('')}</li>`;
+    });
+    return `<section class="bn-section">${browserSectionTitleHtml('Stock & price changes', products.length)}<ul class="bn-products">${items.join('')}</ul></section>`;
+  }
+
+  function browserChangesBodyHtml(changes, kind) {
+    const sections = [];
+    if (changes.new.length) sections.push(browserNewProductsHtml(changes.new, kind));
+    if (changes.stockChanged.length) sections.push(browserStockChangesHtml(changes.stockChanged, kind));
+    return sections.join('');
+  }
+
+  function clearBrowserNotificationTimers() {
+    if (browserNotificationAutoTimer) {
+      clearTimeout(browserNotificationAutoTimer);
+      browserNotificationAutoTimer = null;
+    }
+    if (browserNotificationHideTimer) {
+      clearTimeout(browserNotificationHideTimer);
+      browserNotificationHideTimer = null;
+    }
+    if (browserNotificationShowFrame) {
+      cancelAnimationFrame(browserNotificationShowFrame);
+      browserNotificationShowFrame = null;
+    }
+  }
+
+  function hideBrowserNotification() {
+    const panel = $('#browser-notification');
+    if (!panel) return;
+    clearBrowserNotificationTimers();
+    if (panel.hidden) return;
+    panel.classList.remove('is-visible');
+    const returnFocus = browserNotificationReturnFocus;
+    browserNotificationReturnFocus = null;
+    if (panel.contains(document.activeElement) && returnFocus && returnFocus.isConnected && typeof returnFocus.focus === 'function') {
+      returnFocus.focus();
+    }
+    if (motionDisabled()) {
+      panel.hidden = true;
+      return;
+    }
+    browserNotificationHideTimer = setTimeout(() => {
+      browserNotificationHideTimer = null;
+      if (!panel.classList.contains('is-visible')) panel.hidden = true;
+    }, 280);
+  }
+
+  function showBrowserNotification({ title, subtitle, tone = 'changes', icon = 'bell', bodyHtml = '', autoHideMs = 0 }) {
+    const panel = $('#browser-notification');
+    if (!panel) return;
+    clearBrowserNotificationTimers();
+    if (panel.hidden) {
+      const active = document.activeElement;
+      browserNotificationReturnFocus = active && active !== document.body ? active : null;
+    }
+
+    const wasVisible = !panel.hidden && panel.classList.contains('is-visible');
+    panel.hidden = false;
+    panel.className = `browser-notification tone-${tone}${wasVisible ? ' is-visible' : ''}`;
+    panel.innerHTML = `
+      <div class="bn-header">
+        <span class="bn-icon" aria-hidden="true">${BROWSER_NOTIFICATION_ICONS[icon] || BROWSER_NOTIFICATION_ICONS.bell}</span>
+        <div class="bn-heading">
+          <p class="bn-title">${escapeHtml(title)}</p>
+          <p class="bn-subtitle">${escapeHtml(subtitle)}</p>
+        </div>
+        <button type="button" class="bn-close" aria-label="Dismiss notification" title="Dismiss">${BROWSER_NOTIFICATION_CLOSE_ICON}</button>
+      </div>
+      <div class="bn-body">${bodyHtml}</div>
+    `;
+
+    if (!wasVisible) {
+      if (motionDisabled()) {
+        panel.classList.add('is-visible');
+      } else {
+        // Force a layout pass so the slide-in runs each time the panel opens.
+        void panel.offsetWidth;
+        browserNotificationShowFrame = requestAnimationFrame(() => {
+          browserNotificationShowFrame = null;
+          panel.classList.add('is-visible');
+        });
+      }
+    }
+
+    if (autoHideMs > 0) {
+      browserNotificationAutoTimer = setTimeout(() => {
+        browserNotificationAutoTimer = null;
+        hideBrowserNotification();
+      }, autoHideMs);
+    }
+  }
+
+  function showChangesBrowserNotification(kind, changes, options = {}) {
+    const fromVisit = !!options.fromVisit;
+    const label = dataKindLabel(kind);
+    const time = formatBrowserNotificationTime();
+    showBrowserNotification({
+      title: fromVisit ? 'Changed since your last visit' : `${label} update`,
+      subtitle: fromVisit ? `${label} · checked at ${time}` : `Update check · ${time}`,
+      tone: 'changes',
+      icon: 'bell',
+      bodyHtml: browserChangesBodyHtml(changes, kind)
+    });
+  }
+
+  function showNoChangesBrowserNotification(kind) {
+    const label = dataKindLabel(kind);
+    showBrowserNotification({
+      title: 'No changes',
+      subtitle: `${label} · checked at ${formatBrowserNotificationTime()}`,
+      tone: 'none',
+      icon: 'check',
+      bodyHtml: '<p class="bn-empty-text">No new products, stock changes, or price changes since the last check.</p>',
+      autoHideMs: BROWSER_NOTIFICATION_OK_HIDE_MS
+    });
+  }
+
+  function showCheckFailedBrowserNotification(kind) {
+    const label = dataKindLabel(kind);
+    showBrowserNotification({
+      title: 'Check failed',
+      subtitle: `${label} · checked at ${formatBrowserNotificationTime()}`,
+      tone: 'error',
+      icon: 'alert',
+      bodyHtml: '<p class="bn-empty-text">Could not reach LitFarms for this check. The app tries again at the next check.</p>',
+      autoHideMs: BROWSER_NOTIFICATION_ERROR_HIDE_MS
+    });
+  }
+
   // Checks the products of the page that is open (Flower or Merchandise).
   async function runUpdateCheck() {
     if (isCheckingProducts) return;
@@ -4233,28 +4588,38 @@
 
     try {
       const freshProducts = await fetchFreshProducts(kind);
+      // Without a previous snapshot (for example after a failed first load) this check
+      // becomes the baseline and reports no changes.
+      let browserChanges = { new: [], stockChanged: [] };
       if (kind === 'flower') {
         const changes = checkerInitialized
           ? detectProductChanges(checkerLastProducts, freshProducts)
           : { new: [], stockChanged: [], removed: [] };
+        if (checkerInitialized) {
+          const filtered = filterNotificationChanges(changes);
+          browserChanges = { new: filtered.new, stockChanged: filtered.stockChanged };
+        }
+        const changed = productSignature(checkerLastProducts) !== productSignature(freshProducts);
         if (changes.new.length || changes.stockChanged.length || changes.removed.length) {
           await handleChanges(changes);
-          state.products = freshProducts;
-          renderFlower();
-        } else {
-          state.products = freshProducts;
         }
+        state.products = freshProducts;
+        if (changed) renderFlower();
         checkerLastProducts = JSON.parse(JSON.stringify(freshProducts));
         checkerInitialized = true;
       } else {
+        if (checkerInitialized) browserChanges = detectMerchChanges(checkerLastProducts, freshProducts);
         const changed = productSignature(merchState.products) !== productSignature(freshProducts);
         merchState.products = freshProducts;
         checkerLastProducts = JSON.parse(JSON.stringify(freshProducts));
         checkerInitialized = true;
         if (changed) renderMerch();
       }
+      if (hasBrowserChanges(browserChanges)) showChangesBrowserNotification(kind, browserChanges);
+      else showNoChangesBrowserNotification(kind);
     } catch (error) {
       console.warn('Product update check failed:', error);
+      showCheckFailedBrowserNotification(kind);
     } finally {
       isCheckingProducts = false;
       // The cache is written when the fetch finishes, so the next check starts from that same moment.
@@ -4363,14 +4728,20 @@
     }
   }
 
-  async function refreshFlowerInBackground() {
+  async function refreshFlowerInBackground(cachedProducts) {
     try {
       const freshProducts = await fetchFreshProducts('flower');
+      const previous = Array.isArray(cachedProducts) ? cachedProducts : state.products;
+      const filtered = filterNotificationChanges(detectProductChanges(previous, freshProducts));
+      const changes = { new: filtered.new, stockChanged: filtered.stockChanged };
       const changed = productSignature(state.products) !== productSignature(freshProducts);
       state.products = freshProducts;
       checkerLastProducts = JSON.parse(JSON.stringify(freshProducts));
+      checkerInitialized = freshProducts.length > 0;
       if (changed) renderFlower();
       hideStatus();
+      // The cache holds the last snapshot, so these are the changes since the last visit.
+      if (hasBrowserChanges(changes)) showChangesBrowserNotification('flower', changes, { fromVisit: true });
     } catch (error) {
       console.warn('Background refresh failed:', error);
       showStatus('Unable to refresh products. Showing saved products.', 'warning', true);
@@ -4389,7 +4760,7 @@
       renderFlower();
       virtualCart.enrichFromProducts(state.products);
       initUpdateChecker(cached.products);
-      if (Date.now() - cached.time > CACHE_DURATION) refreshFlowerInBackground();
+      if (Date.now() - cached.time > CACHE_DURATION) refreshFlowerInBackground(cached.products);
       return;
     }
 
@@ -4410,15 +4781,19 @@
     }
   }
 
-  async function refreshMerchInBackground() {
+  async function refreshMerchInBackground(cachedProducts) {
     try {
       const freshProducts = await fetchFreshProducts('merch');
+      const previous = Array.isArray(cachedProducts) ? cachedProducts : merchState.products;
+      const changes = detectMerchChanges(previous, freshProducts);
       const changed = productSignature(merchState.products) !== productSignature(freshProducts);
       merchState.products = freshProducts;
       checkerLastProducts = JSON.parse(JSON.stringify(freshProducts));
-      checkerInitialized = true;
+      checkerInitialized = freshProducts.length > 0;
       if (changed) renderMerch();
       hideStatus();
+      // The cache holds the last snapshot, so these are the changes since the last visit.
+      if (hasBrowserChanges(changes)) showChangesBrowserNotification('merch', changes, { fromVisit: true });
     } catch (error) {
       console.warn('Background merchandise refresh failed:', error);
       showStatus('Unable to refresh merchandise. Showing saved products.', 'warning', true);
@@ -4435,7 +4810,7 @@
       setLoading(false);
       renderMerch();
       initUpdateChecker(cached.products);
-      if (Date.now() - cached.time > CACHE_DURATION) refreshMerchInBackground();
+      if (Date.now() - cached.time > CACHE_DURATION) refreshMerchInBackground(cached.products);
       return;
     }
 
@@ -4581,6 +4956,13 @@
     const retryButton = $('#retry-button');
     if (retryButton) retryButton.addEventListener('click', manualReload);
 
+    const browserNotification = $('#browser-notification');
+    if (browserNotification) {
+      browserNotification.addEventListener('click', event => {
+        if (event.target.closest('.bn-close')) hideBrowserNotification();
+      });
+    }
+
     const backToTopButton = $('#back-to-top');
     if (backToTopButton) backToTopButton.addEventListener('click', scrollPageToTop);
 
@@ -4679,7 +5061,12 @@
         closeLightbox();
         return;
       }
-      if (openModals.length) closeModal(openModals[openModals.length - 1]);
+      if (openModals.length) {
+        closeModal(openModals[openModals.length - 1]);
+        return;
+      }
+      const notice = $('#browser-notification');
+      if (notice && !notice.hidden) hideBrowserNotification();
     });
   }
 
