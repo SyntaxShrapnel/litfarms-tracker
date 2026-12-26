@@ -69,7 +69,7 @@ This is an independent, unofficial project and is not affiliated with, endorsed 
 - Price sorts pick the variant that puts each product in the right place: the cheapest price for Low to High and the most expensive price for High to Low, across every tier and weight that passes the current filters. The product card switches its tier and weight to that variant, so the listed order always matches the prices on screen, also with Group Tiers off. When a product has an in-stock variant, the sort and the card use in-stock variants only
 - **View Options** dropdown with four switches: **Group Tiers** (on by default), **In Stock Only** (on by default), **On Sale Only** (off by default), and **28G Smalls as a Tier** (on by default). You can flip several switches in one visit. The trigger lights up when any switch differs from the default view
 - Dropdown text is centered vertically in every dropdown box
-- Left and Right arrow keys work on all single-choice dropdowns (sort, accent color, and product options). With the dropdown closed they pick the previous or next value right away; with the menu open they move the highlight. Multi-select dropdowns (tier, strain type, weight) ignore Left and Right and use Up and Down to move and Enter or Space to choose. The View Options menu uses Up and Down to move, Enter or Space to switch an option, and Escape to close
+- Left and Right arrow keys work on all single-choice dropdowns (sort and product options). With the dropdown closed they pick the previous or next value right away; with the menu open they move the highlight. Multi-select dropdowns (tier, strain type, weight) ignore Left and Right and use Up and Down to move and Enter or Space to choose. The View Options menu uses Up and Down to move, Enter or Space to switch an option, and Escape to close
 - Classic filter bar location: an always-visible filter bar that stretches to the screen edges and keeps every control in one row whenever it fits. In the Left Sidebar and Right Sidebar locations (941 px and wider), the same controls stack in a fixed side rail:
   - Wide screens (1001 px and up): search, the four filter dropdowns, and **View Options** sit in one row, and the search box takes the leftover width. The back-to-top button holds a slot at the right end
   - 821 to 1000 px: search sits on its own row, and the four filter dropdowns and **View Options** share the next row. The back-to-top button sits at the right end down to 941 px; below that the bar scrolls away and the button floats at the bottom right next to the floating cart icon
@@ -174,7 +174,7 @@ In-browser notifications work with no setup on both pages. The steps below set u
    - [iOS App Store](https://apps.apple.com/us/app/ntfy/id1625396347)
    - [Google Play Store](https://play.google.com/store/apps/details?id=io.heckel.ntfy)
 2. Click the settings gear icon in the top bar of either page
-3. Enable "App Notifications"
+3. Enable "App Notifications (Ntfy)"
 4. Generate a unique topic name or enter your own
 5. In the Ntfy app:
    - Tap "Add subscription"
@@ -190,12 +190,12 @@ In-browser notifications work with no setup on both pages. The steps below set u
 
 ### Customizing Notifications
 1. Open settings (gear icon) and select the **Notifications** tab
-2. Select desired tiers (Essential, Preferred, Supreme, 28G Smalls, or All)
-3. Select desired weights (28G, 28G Smalls, 3.5G, or All)
+2. Select desired tiers (All Tiers, Essential, Preferred, Supreme, or 28G Smalls)
+3. Select desired weights (All Weights, 28G, 28G Smalls, or 3.5G)
 4. Choose notification types:
-   - New products
-   - Stock changes
-   - Removed products (app and email notifications only; the in-browser panel never lists removed products)
+   - New Products
+   - Stock & Price Changes
+   - Removed Products (app and email notifications only; the in-browser panel never lists removed products)
 5. Optionally select specific products to track:
    - Use the search box to find products
    - Check/uncheck products to monitor
@@ -275,7 +275,9 @@ The application is compatible with all modern browsers:
 ![Merchandise page on mobile](screenshots/merch-mobile.png)
 
 ### Settings
-![Settings modal on the Appearance tab with the live preview, Colors swatches, Theme cards, and Filter Bar Location cards](screenshots/settings-desktop.png)
+![Settings modal on the Appearance tab with the live preview and the Colors swatches](screenshots/settings-desktop.png)
+
+![Appearance tab scrolled down to the Light colors, Theme cards, and Filter Bar Location cards](screenshots/settings-appearance.png)
 
 ## Credits
 
