@@ -9,12 +9,33 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,600;0,700;0,800;1,600;1,700;1,800;1,900&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=3.4.0">
+  <link rel="stylesheet" href="style.css?v=3.8.0">
+  <script src="appearance.js?v=3.8.0"></script>
   <script>
     (function () {
       try {
         var settings = JSON.parse(localStorage.getItem('litFarmsSettingsV2') || 'null');
-        if (settings && settings.performanceMode) document.documentElement.classList.add('perf-mode');
+        var root = document.documentElement;
+        if (settings && settings.performanceMode) root.classList.add('perf-mode');
+        var themeList = Array.isArray(window.LIT_THEMES) ? window.LIT_THEMES : [];
+        var themeIds = themeList.map(function (item) { return item.id; });
+        var theme = settings && themeIds.indexOf(settings.theme) !== -1 ? settings.theme : 'red';
+        var themeMeta = themeList.filter(function (item) { return item.id === theme; })[0] || {};
+        root.classList.add('theme-' + theme);
+        if (themeMeta.light) root.classList.add('theme-light');
+        if (themeMeta.tonal) root.classList.add('theme-tonal');
+        var designList = Array.isArray(window.LIT_DESIGN_THEMES) ? window.LIT_DESIGN_THEMES : [];
+        var designIds = designList.map(function (item) { return item.id; });
+        var legacyDesign = window.LIT_LEGACY_DESIGN || {};
+        var design = settings && designIds.indexOf(settings.design) !== -1
+          ? settings.design
+          : (settings && settings.design === undefined && legacyDesign[theme]) || 'classic';
+        var designMeta = designList.filter(function (item) { return item.id === design; })[0] || {};
+        if (designMeta.vibe) root.classList.add(designMeta.vibe);
+        var layoutList = Array.isArray(window.LIT_LAYOUTS) ? window.LIT_LAYOUTS : [];
+        var layoutIds = layoutList.map(function (item) { return item.id; });
+        var layout = settings && layoutIds.indexOf(settings.layout) !== -1 ? settings.layout : 'classic';
+        root.classList.add('layout-' + layout);
         var transition = JSON.parse(sessionStorage.getItem('litFarmsPageTransition') || 'null');
         if (transition) {
           sessionStorage.removeItem('litFarmsPageTransition');
@@ -26,7 +47,7 @@
     })();
   </script>
 </head>
-<body data-page="flower" class="theme-red">
+<body data-page="flower">
   <header class="site-header">
     <div class="header-inner">
       <a href="index.html" class="brand" aria-label="LitFarms Product Tracker — Flower">
@@ -173,83 +194,150 @@
       </div>
 
       <div class="settings-tabs" role="tablist" aria-label="Settings sections">
-        <button class="settings-tab active" data-tab="general" type="button" role="tab" aria-selected="true">
+        <button class="settings-tab active" data-tab="general" id="settings-tab-general" type="button" role="tab" aria-selected="true" aria-controls="settings-panel-general" tabindex="0">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"></circle><path d="M12 1v6m0 10v6M1 12h6m10 0h6"></path></svg>
           <span>General</span>
         </button>
-        <button class="settings-tab" data-tab="notifications" type="button" role="tab" aria-selected="false">
+        <button class="settings-tab" data-tab="appearance" id="settings-tab-appearance" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-appearance" tabindex="-1">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"></path></svg>
+          <span>Appearance</span>
+        </button>
+        <button class="settings-tab" data-tab="notifications" id="settings-tab-notifications" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-notifications" tabindex="-1">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>
           <span>Notifications</span>
         </button>
-        <button class="settings-tab" data-tab="filters" type="button" role="tab" aria-selected="false">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon></svg>
-          <span>Filters</span>
-        </button>
-        <button class="settings-tab" data-tab="products" type="button" role="tab" aria-selected="false">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path></svg>
-          <span>Products</span>
+        <button class="settings-tab" data-tab="help" id="settings-tab-help" type="button" role="tab" aria-selected="false" aria-controls="settings-panel-help" tabindex="-1">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"></path><line x1="12" y1="17" x2="12.01" y2="17"></line></svg>
+          <span>Help</span>
         </button>
       </div>
 
       <div class="modal-content">
-        <div class="settings-tab-content active" data-content="general">
+        <div class="settings-tab-content active" data-content="general" id="settings-panel-general" role="tabpanel" aria-labelledby="settings-tab-general">
           <div class="settings-section">
-            <h3>Appearance</h3>
-            <div class="settings-field">
-              <label for="theme-select" class="settings-label">Accent Color</label>
-              <select id="theme-select" class="settings-input">
-                <option value="red">Red (Default)</option>
-                <option value="blue">Blue</option>
-              </select>
-            </div>
-            <small class="settings-help-text">Choose the accent color for buttons, badges and highlights.</small>
-          </div>
-
-          <div class="settings-section">
-            <h3>Performance</h3>
-            <div class="settings-toggle-group">
-              <label class="toggle-row" for="performance-mode">
-                <span class="toggle-copy">
-                  <span class="toggle-title">Performance Mode</span>
-                  <span class="toggle-desc">Turn off hover effects, background motion and page transitions.</span>
-                </span>
-                <input type="checkbox" id="performance-mode" class="toggle-input">
-                <span class="toggle-switch" aria-hidden="true"></span>
-              </label>
-            </div>
-            <small class="settings-help-text">Keeps the page light on slower devices. All features keep working.</small>
-          </div>
-
-          <div class="settings-section">
-            <h3>Update Frequency</h3>
+            <h3>Product Updates</h3>
             <div class="settings-field">
               <label for="check-interval" class="settings-label">Check for product changes</label>
               <div class="settings-input-group">
                 <input type="number" id="check-interval" class="settings-input" min="1" max="240" value="5" placeholder="5">
                 <span class="settings-input-suffix">minutes</span>
               </div>
+              <small class="settings-help-text">How often to check LitFarms for new products, stock changes and price changes. The countdown in the top bar shows the time to the next check.</small>
             </div>
-            <small class="settings-help-text">How often to check for new products, stock changes and price changes.</small>
+            <div class="settings-field">
+              <button id="force-refresh-btn" class="settings-button secondary" type="button">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
+                Force Refresh Products
+              </button>
+              <small class="settings-help-text">Clear the saved product cache and fetch fresh data from LitFarms now.</small>
+            </div>
           </div>
 
           <div class="settings-section">
-            <h3>App Management</h3>
-            <button id="force-refresh-btn" class="settings-button secondary" type="button">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
-              Force Refresh Products
-            </button>
-            <small class="settings-help-text">Clear the saved product cache and fetch fresh data from LitFarms now.</small>
+            <h3>Performance</h3>
+            <label class="toggle-row" for="performance-mode">
+              <span class="toggle-copy">
+                <span class="toggle-title">Performance Mode</span>
+                <span class="toggle-desc">Turn off hover effects, background motion and page transitions.</span>
+              </span>
+              <input type="checkbox" id="performance-mode" class="toggle-input">
+              <span class="toggle-switch" aria-hidden="true"></span>
+            </label>
+            <small class="settings-help-text">Keeps the page light on slower devices. All features keep working.</small>
+          </div>
+
+          <div class="settings-section">
+            <h3>Reset</h3>
+            <button id="reset-settings-btn" class="settings-button secondary" type="button">Reset All Settings</button>
+            <small class="settings-help-text">Restore every settings tab to its default values. Your cart and saved product data stay the same.</small>
           </div>
         </div>
 
-        <div class="settings-tab-content" data-content="notifications">
+        <div class="settings-tab-content" data-content="appearance" id="settings-panel-appearance" role="tabpanel" aria-labelledby="settings-tab-appearance">
+          <div class="settings-section">
+            <h3>Preview</h3>
+            <div class="appearance-preview preview-theme-classic preview-layout-classic" id="appearance-preview" aria-hidden="true">
+              <div class="ap-bar">
+                <span class="ap-brand">Lit<span>Farms</span></span>
+                <span class="ap-bar-pill">Next check 4:32</span>
+                <span class="ap-bar-icon" aria-hidden="true"></span>
+                <span class="ap-bar-icon ap-bar-icon-accent" aria-hidden="true"></span>
+              </div>
+              <div class="ap-body">
+                <aside class="ap-rail">
+                  <span class="ap-rail-brand">Lit<span>Farms</span></span>
+                  <span class="ap-rail-pill">Next check 4:32</span>
+                  <span class="ap-rail-line ap-rail-line-active"></span>
+                  <span class="ap-rail-line"></span>
+                  <span class="ap-rail-line"></span>
+                  <span class="ap-rail-line"></span>
+                  <span class="ap-rail-btn">Filters</span>
+                </aside>
+                <div class="ap-content">
+                  <div class="ap-filters">
+                    <span class="ap-chip ap-chip-active">All Tiers</span>
+                    <span class="ap-chip">Preferred</span>
+                    <span class="ap-chip">28G</span>
+                    <span class="ap-chip">Name A&ndash;Z</span>
+                  </div>
+                  <div class="ap-card">
+                    <div class="ap-card-media"><span class="ap-tier-badge">Preferred</span></div>
+                    <div class="ap-card-info">
+                      <span class="ap-card-title">Sample Strain</span>
+                      <span class="ap-card-meta">28G &middot; In Stock</span>
+                      <span class="ap-card-foot">
+                        <span class="ap-card-price">$140.00</span>
+                        <span class="ap-card-btn">Add to Cart</span>
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <small class="settings-help-text">A live preview of your Colors, Theme and Filter Bar Location. Product cards on the page use the same colors and shapes.</small>
+          </div>
+
+          <div class="settings-section">
+            <h3>Colors</h3>
+            <p class="settings-section-desc">Change the color palette only. Every color works with every Theme and Filter Bar Location.</p>
+            <div class="color-picker" id="theme-picker" role="radiogroup" aria-label="Colors"></div>
+          </div>
+
+          <div class="settings-section">
+            <h3>Theme</h3>
+            <p class="settings-section-desc">Change the shape and style of the whole page. Theme works on top of your Colors.</p>
+            <div class="option-cards" id="design-picker" role="radiogroup" aria-label="Theme"></div>
+          </div>
+
+          <div class="settings-section">
+            <h3>Filter Bar Location</h3>
+            <p class="settings-section-desc">Choose where the filters sit. The sidebars apply on screens wider than 940 px and switch to Classic on phones and small tablets.</p>
+            <div class="option-cards option-cards-layout" id="layout-picker" role="radiogroup" aria-label="Filter Bar Location"></div>
+            <div class="settings-inline-reset">
+              <button id="reset-appearance-btn" class="settings-button-text" type="button">Reset appearance to defaults</button>
+            </div>
+          </div>
+
+        </div>
+
+        <div class="settings-tab-content" data-content="notifications" id="settings-panel-notifications" role="tabpanel" aria-labelledby="settings-tab-notifications">
+          <p class="settings-tab-intro">Choose how alerts reach you, what changes trigger them, and which flower to watch. Changes save as you go.</p>
+
           <div class="settings-section">
             <h3>Notification Methods</h3>
             <div class="settings-toggle-group">
+              <label class="toggle-row" for="browser-notifications-enabled">
+                <span class="toggle-copy">
+                  <span class="toggle-title">In-Browser Notifications</span>
+                  <span class="toggle-desc">Show a panel in the bottom-left corner of this page. No setup needed.</span>
+                </span>
+                <input type="checkbox" id="browser-notifications-enabled" class="toggle-input" checked>
+                <span class="toggle-switch" aria-hidden="true"></span>
+              </label>
               <label class="toggle-row" for="ntfy-enabled">
                 <span class="toggle-copy">
-                  <span class="toggle-title">App Notifications</span>
-                  <span class="toggle-desc">Receive updates through the Ntfy app.</span>
+                  <span class="toggle-title">App Notifications (Ntfy)</span>
+                  <span class="toggle-desc">Get alerts on your phone through the Ntfy app.</span>
                 </span>
                 <input type="checkbox" id="ntfy-enabled" class="toggle-input">
                 <span class="toggle-switch" aria-hidden="true"></span>
@@ -257,75 +345,47 @@
               <label class="toggle-row" for="email-enabled">
                 <span class="toggle-copy">
                   <span class="toggle-title">Email Notifications</span>
-                  <span class="toggle-desc">Receive updates through email.</span>
+                  <span class="toggle-desc">Get alerts by email.</span>
                 </span>
                 <input type="checkbox" id="email-enabled" class="toggle-input">
                 <span class="toggle-switch" aria-hidden="true"></span>
               </label>
             </div>
-            <div class="settings-info-box">
-              <div class="info-box-title">In-Browser Notifications</div>
-              <p class="info-box-text">A panel in the bottom-left corner shows what changed since your last visit. When the refresh timer reaches 0:00, the check shows what it found, or "No changes". These notifications use the Notification Events switches, and flower changes also follow the Notification Filters and Specific Products settings. Merchandise has no tier or weight filters. Removed products are never listed.</p>
-            </div>
+            <small class="settings-help-text">Turn on one or more methods. In-browser notifications work with no setup.</small>
           </div>
 
-          <div class="settings-section">
-            <h3>Notification Configuration</h3>
+          <details class="settings-section settings-fold" id="app-email-setup">
+            <summary class="settings-fold-summary">
+              <span>App &amp; Email Setup</span>
+              <span class="settings-fold-state" id="app-email-setup-state">Optional</span>
+            </summary>
             <div class="settings-field">
               <label for="ntfy-topic" class="settings-label">Ntfy Topic</label>
               <div class="settings-input-with-button">
-                <input type="text" id="ntfy-topic" class="settings-input" placeholder="Enter your unique topic name" autocomplete="off">
+                <input type="text" id="ntfy-topic" class="settings-input" placeholder="Your unique topic name" autocomplete="off">
                 <button id="generate-topic" class="settings-button-inline" type="button">Generate</button>
               </div>
-              <small class="settings-help-text">Your private notification channel. Required for app notifications.</small>
+              <small class="settings-help-text">Your channel name for app notifications. Keep it private.</small>
             </div>
             <div class="settings-field">
               <label for="ntfy-email" class="settings-label">Email Address</label>
               <input type="email" id="ntfy-email" class="settings-input" placeholder="your@email.com" autocomplete="email">
-              <small class="settings-help-text">Required for email notifications.</small>
+              <small class="settings-help-text">Used for email notifications.</small>
             </div>
-            <div class="settings-field">
-              <label for="ntfy-server" class="settings-label">Ntfy Server (Optional)</label>
-              <input type="text" id="ntfy-server" class="settings-input" placeholder="https://ntfy.sh" autocomplete="off">
-              <small class="settings-help-text">Leave as default unless you use a self-hosted Ntfy server.</small>
-            </div>
-            <button id="test-ntfy" class="settings-button primary" type="button">Test Notifications</button>
-          </div>
-
-          <div class="settings-info-box">
-            <div class="info-box-title">Setup Instructions</div>
-            <ol class="info-box-list">
-              <li>Download Ntfy for <a href="https://apps.apple.com/us/app/ntfy/id1625396347" target="_blank" rel="noopener noreferrer">iOS</a> or <a href="https://play.google.com/store/apps/details?id=io.heckel.ntfy" target="_blank" rel="noopener noreferrer">Android</a>.</li>
-              <li>Open the app and tap "Add subscription".</li>
-              <li>Enter your topic name exactly as shown above.</li>
-              <li>Save the subscription and wait for product updates.</li>
-            </ol>
-          </div>
-        </div>
-
-        <div class="settings-tab-content" data-content="filters">
-          <div class="settings-section">
-            <h3>Notification Filters</h3>
-            <div class="settings-field">
-              <label class="settings-label">Tiers</label>
-              <div class="filter-chips" id="tier-chips" data-group="tier">
-                <label class="filter-chip"><input type="checkbox" value="all" data-group="tier"><span>All Tiers</span></label>
-                <label class="filter-chip"><input type="checkbox" value="Essential" data-group="tier"><span>Essential</span></label>
-                <label class="filter-chip"><input type="checkbox" value="Preferred" data-group="tier"><span>Preferred</span></label>
-                <label class="filter-chip"><input type="checkbox" value="Supreme" data-group="tier"><span>Supreme</span></label>
-                <label class="filter-chip"><input type="checkbox" value="28G Smalls" data-group="tier"><span>28G Smalls</span></label>
+            <details class="settings-advanced">
+              <summary>Advanced server</summary>
+              <div class="settings-field">
+                <label for="ntfy-server" class="settings-label">Ntfy Server</label>
+                <input type="text" id="ntfy-server" class="settings-input" placeholder="https://ntfy.sh" autocomplete="off">
+                <small class="settings-help-text">Leave as https://ntfy.sh unless you use your own Ntfy server.</small>
               </div>
+            </details>
+            <div class="settings-actions-row">
+              <button id="test-ntfy" class="settings-button primary settings-button-compact" type="button">Test Notifications</button>
+              <button class="settings-button secondary settings-button-compact" type="button" data-goto-tab="help">Setup Guide</button>
             </div>
-            <div class="settings-field">
-              <label class="settings-label">Weights</label>
-              <div class="filter-chips" id="weight-chips" data-group="weight">
-                <label class="filter-chip"><input type="checkbox" value="all" data-group="weight"><span>All Weights</span></label>
-                <label class="filter-chip"><input type="checkbox" value="28g" data-group="weight"><span>28G</span></label>
-                <label class="filter-chip"><input type="checkbox" value="28g (Smalls)" data-group="weight"><span>28G Smalls</span></label>
-                <label class="filter-chip"><input type="checkbox" value="3.5g" data-group="weight"><span>3.5G</span></label>
-              </div>
-            </div>
-          </div>
+            <small class="settings-help-text">Test Notifications sends a sample alert through the app or email method that is turned on.</small>
+          </details>
 
           <div class="settings-section">
             <h3>Notification Events</h3>
@@ -349,18 +409,48 @@
               <label class="toggle-row" for="notify-removed">
                 <span class="toggle-copy">
                   <span class="toggle-title">Removed Products</span>
-                  <span class="toggle-desc">Get notified when a product is removed.</span>
+                  <span class="toggle-desc">Get notified when a product is removed. App and email only.</span>
                 </span>
                 <input type="checkbox" id="notify-removed" class="toggle-input" checked>
                 <span class="toggle-switch" aria-hidden="true"></span>
               </label>
             </div>
+            <small class="settings-help-text">Turn off an event to stop alerts for it in every method.</small>
           </div>
-        </div>
 
-        <div class="settings-tab-content" data-content="products">
+          <div class="settings-section">
+            <h3>Flower Filters</h3>
+            <p class="settings-section-desc">Pick which flower can trigger an alert. These filters do not change the products shown on the page. 28G Smalls also matches its base tier.</p>
+            <div class="settings-field">
+              <div class="filter-group-head">
+                <span class="settings-label">Tiers</span>
+                <span class="filter-group-state" id="tier-summary" role="status"></span>
+              </div>
+              <div class="filter-chips" id="tier-chips" data-group="tier">
+                <label class="filter-chip"><input type="checkbox" value="all" data-group="tier"><span>All Tiers</span></label>
+                <label class="filter-chip"><input type="checkbox" value="Essential" data-group="tier"><span>Essential</span></label>
+                <label class="filter-chip"><input type="checkbox" value="Preferred" data-group="tier"><span>Preferred</span></label>
+                <label class="filter-chip"><input type="checkbox" value="Supreme" data-group="tier"><span>Supreme</span></label>
+                <label class="filter-chip"><input type="checkbox" value="28G Smalls" data-group="tier"><span>28G Smalls</span></label>
+              </div>
+            </div>
+            <div class="settings-field">
+              <div class="filter-group-head">
+                <span class="settings-label">Weights</span>
+                <span class="filter-group-state" id="weight-summary" role="status"></span>
+              </div>
+              <div class="filter-chips" id="weight-chips" data-group="weight">
+                <label class="filter-chip"><input type="checkbox" value="all" data-group="weight"><span>All Weights</span></label>
+                <label class="filter-chip"><input type="checkbox" value="28g" data-group="weight"><span>28G</span></label>
+                <label class="filter-chip"><input type="checkbox" value="28g (Smalls)" data-group="weight"><span>28G Smalls</span></label>
+                <label class="filter-chip"><input type="checkbox" value="3.5g" data-group="weight"><span>3.5G</span></label>
+              </div>
+            </div>
+          </div>
+
           <div class="settings-section">
             <h3>Specific Products</h3>
+            <p class="settings-section-desc">Pick exact products to watch. When you pick at least one, alerts cover only these products and ignore the tier and weight filters. Leave all unchecked to watch every product that matches the filters above.</p>
             <div class="settings-products-header">
               <span id="products-selected-count" class="products-count">0 products selected</span>
               <button id="deselect-all-products" class="settings-button-text" type="button">Deselect All</button>
@@ -370,12 +460,97 @@
               <input type="text" id="product-search" class="settings-input" placeholder="Search flower..." autocomplete="off">
             </div>
             <div class="product-select-container" id="product-select"></div>
-            <small class="settings-help-text">Leave all unchecked to monitor every product that matches your notification filters.</small>
           </div>
+        </div>
+
+        <div class="settings-tab-content" data-content="help" id="settings-panel-help" role="tabpanel" aria-labelledby="settings-tab-help">
+          <p class="settings-tab-intro">Learn how alerts work, set up the Ntfy app, and fix common problems.</p>
+
+          <div class="help-list">
+            <details class="settings-section help-item" open>
+              <summary>How alerts work</summary>
+              <div class="help-body">
+                <p>LitFarms Tracker checks for product changes in this browser tab. Keep a tracker tab open to get alerts. The check runs at the Update Frequency on the General tab.</p>
+                <ol>
+                  <li>Turn on one or more methods in the <strong>Notifications</strong> tab.</li>
+                  <li>Choose what to watch in <strong>Notification Events</strong>, <strong>Flower Filters</strong> and <strong>Specific Products</strong>.</li>
+                  <li>Watch the countdown in the top bar. At 0:00, the tracker checks LitFarms.</li>
+                  <li>App and email alerts go out through Ntfy. In-browser notifications show the result in the bottom-left corner.</li>
+                </ol>
+                <button class="settings-button secondary settings-button-compact" type="button" data-goto-tab="notifications">Open Notification Settings</button>
+              </div>
+            </details>
+
+            <details class="settings-section help-item">
+              <summary>Ntfy app and email setup</summary>
+              <div class="help-body">
+                <p>App notifications use the free Ntfy app. Email notifications use the same Ntfy request with your email address.</p>
+                <ol>
+                  <li>Download Ntfy for <a href="https://apps.apple.com/us/app/ntfy/id1625396347" target="_blank" rel="noopener noreferrer">iOS</a> or <a href="https://play.google.com/store/apps/details?id=io.heckel.ntfy" target="_blank" rel="noopener noreferrer">Android</a>.</li>
+                  <li>Open <strong>Settings &rarr; Notifications</strong> and turn on <strong>App Notifications</strong> or <strong>Email Notifications</strong>.</li>
+                  <li>For app alerts, tap <strong>Generate</strong> to make a topic, or type your own. For email alerts, enter your email address.</li>
+                  <li>In the Ntfy app, tap <strong>Add subscription</strong>, enter the same topic exactly, and save it.</li>
+                  <li>Tap <strong>Test Notifications</strong> to check the setup.</li>
+                </ol>
+                <p class="help-note">Anyone who knows your topic name can read it on ntfy.sh. Keep the name private, or use your own Ntfy server. App and email requests go from this page to the Ntfy server.</p>
+              </div>
+            </details>
+
+            <details class="settings-section help-item">
+              <summary>In-browser notifications</summary>
+              <div class="help-body">
+                <p>In-browser notifications need no setup and work on both pages. A panel in the bottom-left corner shows what changed since your last visit. On phones and small tablets, tap the bell button in the bottom-left corner to open the panel.</p>
+                <ul>
+                  <li>When the countdown reaches 0:00, the panel shows what the check found, <strong>No changes</strong>, or <strong>Check failed</strong>.</li>
+                  <li>Notifications stay until you close them with X. When a new one arrives, older product updates fold into a short header. Click the header to open it again.</li>
+                  <li>Flower alerts follow Notification Events, Flower Filters and Specific Products. Merchandise has no tier or weight filters. Removed products are not listed in the panel.</li>
+                </ul>
+              </div>
+            </details>
+
+            <details class="settings-section help-item">
+              <summary>Filters and specific products</summary>
+              <div class="help-body">
+                <ul>
+                  <li><strong>Flower Filters</strong> pick which flower can trigger an alert. They do not change the products shown on the page.</li>
+                  <li><strong>Tiers</strong> are Essential, Preferred, Supreme and 28G Smalls. A 28G Smalls item also matches its base tier (Essential, Preferred or Supreme).</li>
+                  <li><strong>Weights</strong> are 28G, 28G Smalls and 3.5G.</li>
+                  <li><strong>Specific Products</strong> watch exact products. When you pick at least one, alerts cover only those products and ignore the tier and weight filters. Leave all unchecked to watch every product that matches the filters.</li>
+                  <li><strong>All Tiers</strong> or <strong>All Weights</strong> includes every choice.</li>
+                </ul>
+              </div>
+            </details>
+
+            <details class="settings-section help-item">
+              <summary>Troubleshooting</summary>
+              <div class="help-body">
+                <ul>
+                  <li><strong>No alerts arrive:</strong> Keep a tracker tab open. Check that the method is on and that the filters are not too narrow. If you picked specific products, check that the product is selected.</li>
+                  <li><strong>Test Notifications fails:</strong> Check the topic or email address and your internet connection. If you use your own Ntfy server, check the server URL.</li>
+                  <li><strong>The Ntfy app stays quiet:</strong> Subscribe to the exact topic name, save the subscription, and allow notifications for the Ntfy app on your phone.</li>
+                  <li><strong>Products look out of date:</strong> Use <strong>Force Refresh Products</strong> on the General tab. It clears the saved cache and fetches new data.</li>
+                </ul>
+              </div>
+            </details>
+
+            <details class="settings-section help-item">
+              <summary>Data and privacy</summary>
+              <div class="help-body">
+                <ul>
+                  <li>This tracker has no account and no server of its own. Settings, filters, cart items and cached products stay in this browser.</li>
+                  <li>App and email alerts go from this page to the Ntfy server. Your email address is sent only with that request.</li>
+                  <li>Checkout finishes on litfarms.com. This is an independent, unofficial tracker and is not affiliated with LitFarms.</li>
+                </ul>
+              </div>
+            </details>
+          </div>
+
+          <p class="help-version">LitFarms Tracker &middot; Version 3.8.0 &middot; Unofficial product tracker</p>
         </div>
       </div>
 
-      <div class="modal-footer">
+      <div class="modal-footer settings-footer">
+        <span class="settings-autosave-note">Changes save as you go.</span>
         <button class="save-settings" type="button">Save Settings</button>
       </div>
     </div>
@@ -396,6 +571,25 @@
       </div>
     </div>
   </div>
+
+  <!-- Floating Cart -->
+  <aside id="floating-cart" class="floating-cart" aria-label="Cart summary">
+    <button id="floating-cart-button" class="floating-cart-main" type="button" title="View cart" aria-label="Open cart">
+      <span class="floating-cart-icon" aria-hidden="true">
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="21" r="1"></circle><circle cx="20" cy="21" r="1"></circle><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"></path></svg>
+        <span class="cart-count">0</span>
+      </span>
+      <span class="floating-cart-heading">
+        <span class="floating-cart-title">Your Cart</span>
+        <span class="floating-cart-subtitle" id="floating-cart-subtitle">Empty</span>
+      </span>
+    </button>
+    <div class="floating-cart-items" id="floating-cart-items"><p class="floating-cart-empty">Your cart is empty.</p></div>
+    <div class="floating-cart-footer">
+      <div class="floating-cart-total"><span class="floating-cart-total-label">Total</span><span id="floating-cart-total">$0.00</span></div>
+      <button id="floating-cart-open" class="floating-cart-open" type="button">View Cart</button>
+    </div>
+  </aside>
 
   <!-- Product Modal -->
   <div id="product-modal" class="modal-overlay">
@@ -426,11 +620,18 @@
     <span id="status-message"></span>
     <button id="retry-button" class="retry-button" type="button">Retry</button>
   </div>
+  <!-- Mobile notification button -->
+  <button id="notification-button" class="notification-button" type="button" title="Notifications" aria-label="Open notifications" aria-expanded="false" aria-controls="browser-notification" hidden>
+    <span class="notification-button-icon" aria-hidden="true">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>
+      <span class="notification-count" id="notification-count">0</span>
+    </span>
+  </button>
   <!-- In-Browser Notification Panel -->
   <div id="browser-notification" class="browser-notification" role="status" aria-live="polite" aria-label="Product notifications" hidden></div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="coa.js?v=3.4.0"></script>
-  <script src="app.js?v=3.4.0"></script>
+  <script src="coa.js?v=3.8.0"></script>
+  <script src="app.js?v=3.8.0"></script>
 </body>
 </html>

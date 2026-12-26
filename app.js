@@ -26,6 +26,28 @@
   const NEXT_CHECK_KEY = 'litFarmsNextCheckAt';
   const FILTER_DEFAULTS_VERSION = 3;
   const PAGE_TRANSITION_KEY = 'litFarmsPageTransition';
+  // Colors presets, Theme styles, and Filter Bar Location options live in
+  // appearance.js. The early script in each page reads the same lists before first paint,
+  // so the lists cannot drift apart.
+  const THEME_LIST = Array.isArray(window.LIT_THEMES) && window.LIT_THEMES.length
+    ? window.LIT_THEMES
+    : [{ id: 'red', label: 'Classic Red (Default)' }];
+  const DESIGN_LIST = Array.isArray(window.LIT_DESIGN_THEMES) && window.LIT_DESIGN_THEMES.length
+    ? window.LIT_DESIGN_THEMES
+    : [{ id: 'classic', label: 'Classic' }];
+  const LAYOUT_LIST = Array.isArray(window.LIT_LAYOUTS) && window.LIT_LAYOUTS.length
+    ? window.LIT_LAYOUTS
+    : [{ id: 'classic', label: 'Classic' }];
+  const THEMES = THEME_LIST.map(theme => theme.id);
+  const THEME_META = Object.fromEntries(THEME_LIST.map(theme => [theme.id, theme]));
+  const DESIGNS = DESIGN_LIST.map(design => design.id);
+  const DESIGN_META = Object.fromEntries(DESIGN_LIST.map(design => [design.id, design]));
+  const LAYOUTS = LAYOUT_LIST.map(layout => layout.id);
+  // Settings saved before the Theme option existed keep the style of their old preset.
+  const LEGACY_DESIGN_BY_THEME = window.LIT_LEGACY_DESIGN || {};
+  // Style classes for the Theme option: modern (rounded, clean sans), flat (square, no
+  // shadows), neon (strong glow). Classic uses none.
+  const VIBE_CLASSES = DESIGN_LIST.map(design => design.vibe).filter(Boolean);
 
   const CACHE_KEYS = {
     flower: { data: 'litFarmsFlowerCacheV2', time: 'litFarmsFlowerCacheTimeV2' },
@@ -583,7 +605,10 @@
     ntfyServer: 'https://ntfy.sh',
     ntfyEmail: '',
     performanceMode: false,
-    theme: 'red'
+    theme: 'red',
+    design: 'classic',
+    layout: 'classic',
+    browserNotificationsEnabled: true
   };
 
   let currentSettings = { ...DEFAULT_SETTINGS };
@@ -600,9 +625,27 @@
   };
 
   function applyTheme(theme) {
-    const isBlue = theme === 'blue';
-    document.body.classList.toggle('theme-blue', isBlue);
-    document.body.classList.toggle('theme-red', !isBlue);
+    const active = THEMES.includes(theme) ? theme : 'red';
+    const meta = THEME_META[active] || {};
+    const root = document.documentElement;
+    THEMES.forEach(id => root.classList.toggle(`theme-${id}`, id === active));
+    root.classList.toggle('theme-light', !!meta.light);
+    root.classList.toggle('theme-tonal', !!meta.tonal);
+  }
+
+  // Theme option (Classic, Modern, Flat, Neon) sets the shape and motion style only.
+  // It works on top of every Colors preset.
+  function applyDesign(design) {
+    const active = DESIGNS.includes(design) ? design : 'classic';
+    const meta = DESIGN_META[active] || {};
+    const root = document.documentElement;
+    VIBE_CLASSES.forEach(name => root.classList.toggle(name, name === meta.vibe));
+  }
+
+  function applyLayout(layout) {
+    const active = LAYOUTS.includes(layout) ? layout : 'classic';
+    const root = document.documentElement;
+    LAYOUTS.forEach(id => root.classList.toggle(`layout-${id}`, id === active));
   }
 
   function applyPerformanceMode() {
@@ -730,11 +773,22 @@
     merged.ntfyEmail = String(merged.ntfyEmail || '');
     merged.ntfyServer = String(merged.ntfyServer || DEFAULT_SETTINGS.ntfyServer);
     merged.performanceMode = !!merged.performanceMode;
-    merged.theme = merged.theme === 'blue' ? 'blue' : 'red';
+    merged.theme = THEMES.includes(merged.theme) ? merged.theme : 'red';
+    // Before the Theme option existed, some presets included a style (Modern, Flat, Neon).
+    // When no Theme is saved yet, start from that style so the look stays the same.
+    const storedDesign = parsed ? parsed.design : undefined;
+    merged.design = DESIGNS.includes(storedDesign)
+      ? storedDesign
+      : (parsed && storedDesign === undefined && LEGACY_DESIGN_BY_THEME[merged.theme]) || 'classic';
+    merged.layout = LAYOUTS.includes(merged.layout) ? merged.layout : 'classic';
+    merged.browserNotificationsEnabled = merged.browserNotificationsEnabled !== false;
 
     currentSettings = merged;
     applyTheme(currentSettings.theme);
+    applyDesign(currentSettings.design);
+    applyLayout(currentSettings.layout);
     applyPerformanceMode();
+    if (!currentSettings.browserNotificationsEnabled) clearBrowserNotifications();
   }
 
   function saveSettingsToStorage() {
@@ -838,6 +892,7 @@
   function openModal(modal) {
     if (!modal) return;
     closeCustomSelect();
+    closeBrowserNotificationMenu();
     if (!document.querySelector('.modal-overlay.open, .lightbox.open')) {
       modalReturnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     }
@@ -1366,7 +1421,6 @@
     enhanceSelect($('#weight-filter'), { defaultValue: 'all', multiple: true, allValue: 'all' });
     enhanceSelect($('#sort-filter'), { defaultValue: 'alpha-asc' });
     enhanceSelect($('#merch-sort'), { defaultValue: 'featured' });
-    enhanceSelect($('#theme-select'), { defaultValue: 'red' });
   }
 
   // Keeps the full-bleed filter bar aligned with the page grid when a classic
@@ -1934,7 +1988,8 @@
         tier: currentVariant.correctedTier,
         baseTier: currentVariant.baseTier,
         price: currentVariant.priceNumber,
-        image: currentImageSrc
+        image: currentImageSrc,
+        button: addButton
       });
       showToast(`${displayTitle} (${activeTier} ${formatWeight(currentVariant.correctedWeight)}) added to cart.`);
     });
@@ -2141,7 +2196,8 @@
         variantTitle: label,
         tier: '',
         price: parseFloat(currentVariant.price),
-        image: currentImageSrc
+        image: currentImageSrc,
+        button: addButton
       });
       showToast(`${displayTitle} added to cart.`);
     });
@@ -2167,7 +2223,7 @@
     addItem(item) {
       if (!item || item.variantId == null) return;
 
-      if (item.button && item.button.classList.contains('add-to-cart-button')) {
+      if (item.button && (item.button.classList.contains('add-to-cart-button') || item.button.classList.contains('product-modal-add'))) {
         item.button.classList.add('clicked');
         setTimeout(() => item.button.classList.remove('clicked'), 430);
       }
@@ -2198,6 +2254,16 @@
 
       this.updateUI();
       this.saveToLocalStorage();
+
+      // Send a small copy of the product from the button to the floating cart, then bump the cart.
+      const floatingCart = $('#floating-cart');
+      if (floatingCart) {
+        if (item.button && item.button.isConnected && !motionDisabled()) {
+          flyToCart(item.button, item.image || '', floatingCart, bumpFloatingCart);
+        } else {
+          bumpFloatingCart();
+        }
+      }
     },
 
     updateQuantity(index, quantity) {
@@ -2225,7 +2291,9 @@
 
     updateUI() {
       const count = this.items.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
+      const total = this.items.reduce((sum, item) => sum + (Number(item.price) || 0) * (Number(item.quantity) || 0), 0);
       $$('.cart-count').forEach(el => { el.textContent = String(count); });
+      this.updateFloatingCart(count, total);
 
       const cartItems = $('#cart-items');
       const cartTotal = $('#cart-total');
@@ -2282,8 +2350,47 @@
           </div>`;
       }).join('');
 
-      const total = this.items.reduce((sum, item) => sum + (Number(item.price) || 0) * (Number(item.quantity) || 0), 0);
       if (cartTotal) cartTotal.textContent = total.toFixed(2);
+    },
+
+    updateFloatingCart(count, total) {
+      const widget = $('#floating-cart');
+      if (!widget) return;
+      const button = $('#floating-cart-button');
+      const itemsEl = $('#floating-cart-items');
+      const subtitle = $('#floating-cart-subtitle');
+      const totalEl = $('#floating-cart-total');
+      widget.classList.toggle('has-items', count > 0);
+      if (button) button.setAttribute('aria-label', count ? `Open cart, ${count} ${count === 1 ? 'item' : 'items'}` : 'Open cart');
+      if (subtitle) subtitle.textContent = count ? `${count} ${count === 1 ? 'item' : 'items'}` : 'Empty';
+      if (totalEl) totalEl.textContent = formatPrice(total);
+      if (!itemsEl) return;
+      if (!this.items.length) {
+        itemsEl.innerHTML = '<p class="floating-cart-empty">Your cart is empty.</p>';
+        return;
+      }
+      const rows = this.items.slice(0, 3).map(item => {
+        const qty = Number(item.quantity) || 0;
+        const lineTotal = (Number(item.price) || 0) * qty;
+        const thumb = item.image
+          ? `<img class="floating-cart-thumb" src="${escapeHtml(thumbUrl(item.image, 80))}" alt="" loading="lazy">`
+          : '<span class="floating-cart-thumb floating-cart-thumb--empty" aria-hidden="true"></span>';
+        const details = [item.variantTitle || '', qty > 1 ? `×${qty}` : ''].filter(Boolean).join(' · ');
+        return `
+          <div class="floating-cart-item">
+            ${thumb}
+            <span class="floating-cart-item-text">
+              <span class="floating-cart-item-name">${escapeHtml(item.productTitle || 'Item')}</span>
+              ${details ? `<span class="floating-cart-item-meta">${escapeHtml(details)}</span>` : ''}
+            </span>
+            <span class="floating-cart-item-price">${formatPrice(lineTotal)}</span>
+          </div>`;
+      });
+      if (this.items.length > 3) {
+        const extra = this.items.length - 3;
+        rows.push(`<p class="floating-cart-more">+${extra} more ${extra === 1 ? 'item' : 'items'}</p>`);
+      }
+      itemsEl.innerHTML = rows.join('');
     },
 
     saveToLocalStorage() {
@@ -2375,6 +2482,73 @@
     if (!modal) return;
     virtualCart.updateUI();
     openModal(modal);
+  }
+
+  let floatingCartBumpTimer = null;
+
+  function bumpFloatingCart() {
+    const widget = $('#floating-cart');
+    if (!widget || motionDisabled()) return;
+    widget.classList.remove('is-bumping');
+    void widget.offsetWidth;
+    widget.classList.add('is-bumping');
+    if (floatingCartBumpTimer) clearTimeout(floatingCartBumpTimer);
+    floatingCartBumpTimer = setTimeout(() => {
+      widget.classList.remove('is-bumping');
+      floatingCartBumpTimer = null;
+    }, 780);
+  }
+
+  const CART_FLYER_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="21" r="1"></circle><circle cx="20" cy="21" r="1"></circle><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"></path></svg>';
+
+  // Flying thumbnail that arcs from the Add to Cart button to the floating cart.
+  function flyToCart(sourceEl, imageSrc, floating, onArrive) {
+    if (!sourceEl || !floating || motionDisabled()) {
+      if (onArrive) onArrive();
+      return;
+    }
+    const targetEl = $('.floating-cart-icon', floating) || floating;
+    const from = sourceEl.getBoundingClientRect();
+    const to = targetEl.getBoundingClientRect();
+    if (!from.width || !from.height || !to.width) {
+      if (onArrive) onArrive();
+      return;
+    }
+    const startX = from.left + from.width / 2;
+    const startY = from.top + from.height / 2;
+    const endX = to.left + to.width / 2;
+    const endY = to.top + to.height / 2;
+    const dx = endX - startX;
+    const dy = endY - startY;
+    const peakY = Math.min(startY - 64, startY + dy * 0.2);
+
+    const flyer = document.createElement('span');
+    flyer.className = 'cart-flyer';
+    flyer.setAttribute('aria-hidden', 'true');
+    const src = imageSrc ? thumbUrl(imageSrc, 120) : '';
+    flyer.innerHTML = src ? `<img src="${escapeHtml(src)}" alt="">` : CART_FLYER_ICON;
+    document.body.appendChild(flyer);
+
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      flyer.remove();
+      if (onArrive) onArrive();
+    };
+
+    if (typeof flyer.animate === 'function') {
+      const animation = flyer.animate([
+        { transform: `translate(${startX}px, ${startY}px) translate(-50%, -50%) scale(1) rotate(0deg)`, opacity: 1 },
+        { transform: `translate(${startX + dx * 0.45}px, ${peakY}px) translate(-50%, -50%) scale(0.82) rotate(-12deg)`, opacity: 1, offset: 0.55 },
+        { transform: `translate(${endX}px, ${endY}px) translate(-50%, -50%) scale(0.22) rotate(10deg)`, opacity: 0.4 }
+      ], { duration: 580, easing: 'cubic-bezier(0.3, 0.05, 0.25, 1)', fill: 'forwards' });
+      animation.onfinish = finish;
+      animation.oncancel = finish;
+      setTimeout(finish, 820);
+    } else {
+      finish();
+    }
   }
 
   /* ------------------------------------------------------------------------
@@ -2475,8 +2649,52 @@
     return variants;
   }
 
+  // Price sorts use the variant that puts the product in the right place: the cheapest
+  // variant for Low to High and the most expensive one for High to Low. In-stock variants
+  // are used when a product has any, so a card never lists an out-of-stock price over an
+  // in-stock one. Only variants that pass the current tier, weight, stock, and sale
+  // filters take part.
+  function getPriceSortDirection(sort = state.filters.sort) {
+    if (sort === 'price-asc') return 1;
+    if (sort === 'price-desc') return -1;
+    return 0;
+  }
+
+  function pickPriceSortVariant(variants, direction) {
+    if (!variants || !variants.length) return null;
+    const available = variants.filter(v => v.available);
+    const pool = available.length ? available : variants;
+    return [...pool].sort((a, b) =>
+      direction * (a.priceNumber - b.priceNumber) ||
+      direction * (TIER_GROUP_ORDER.indexOf(a.correctedTier) - TIER_GROUP_ORDER.indexOf(b.correctedTier)) ||
+      (WEIGHT_ORDER.indexOf(a.correctedWeight) - WEIGHT_ORDER.indexOf(b.correctedWeight))
+    )[0];
+  }
+
+  function getPriceSortVariant(product, direction = getPriceSortDirection()) {
+    if (!direction) return null;
+    return pickPriceSortVariant(getFilteredFlowerVariants(product, state.filters), direction);
+  }
+
+  // Variant shown for a chosen weight inside a tier. The 28G Smalls tier can hold the same
+  // weight in more than one base tier, so the card shows the cheapest in-stock one, or the
+  // most expensive one while sorting High to Low. The sort uses the same pick, so the
+  // price on the card always matches the place of the product in the list.
+  function pickTierVariant(tierVariants, weight, direction = 0) {
+    const matches = tierVariants.filter(v => v.correctedWeight === weight);
+    if (!matches.length) return null;
+    const available = matches.filter(v => v.available);
+    const pool = available.length ? available : matches;
+    return [...pool].sort((a, b) =>
+      (direction < 0 ? -1 : 1) * (a.priceNumber - b.priceNumber) ||
+      (TIER_GROUP_ORDER.indexOf(a.correctedTier) - TIER_GROUP_ORDER.indexOf(b.correctedTier)) ||
+      (WEIGHT_ORDER.indexOf(a.correctedWeight) - WEIGHT_ORDER.indexOf(b.correctedWeight))
+    )[0];
+  }
+
   function sortPriceForProduct(product, mode) {
-    const variant = getDefaultFlowerVariant(product, state.filters);
+    const direction = getPriceSortDirection(mode);
+    const variant = getPriceSortVariant(product, direction) || getDefaultFlowerVariant(product, state.filters);
     if (!variant) return mode === 'price-asc' ? Infinity : -Infinity;
     return variant.priceNumber;
   }
@@ -2484,8 +2702,10 @@
   function getTierDefaultVariant(product, tier) {
     const variants = getFilteredFlowerVariants(product, state.filters).filter(v => v.correctedTier === tier);
     if (!variants.length) return null;
+    const direction = getPriceSortDirection();
+    if (direction) return pickPriceSortVariant(variants, direction);
     const activeWeight = pickInitialWeight(variants);
-    return variants.find(v => v.correctedWeight === activeWeight) || variants[0];
+    return pickTierVariant(variants, activeWeight, 0) || variants[0];
   }
 
   // Groups the filtered products by tier, with 28G Smalls first. Name and date sorts
@@ -2673,6 +2893,19 @@
     const preferredTier = lockedTier || (state.filters.tiers || []).find(tier => variantsByTier[tier] && variantsByTier[tier].length) || null;
     let activeTier = preferredTier || tiers.find(tier => variantsByTier[tier].some(v => v.available)) || tiers[0];
     let activeWeight = pickInitialWeight(variantsByTier[activeTier]);
+    // Price sorts switch the card to the variant that places it in the list: the cheapest
+    // for Low to High, the most expensive for High to Low. In Group Tiers view the tier
+    // stays locked to its section and only the weight switches.
+    const priceDirection = getPriceSortDirection();
+    if (priceDirection) {
+      const sortVariant = lockedTier
+        ? pickPriceSortVariant(variantsByTier[lockedTier], priceDirection)
+        : getPriceSortVariant(product, priceDirection);
+      if (sortVariant) {
+        activeTier = lockedTier || sortVariant.correctedTier;
+        activeWeight = sortVariant.correctedWeight;
+      }
+    }
     let currentVariant = null;
     let currentImageSrc = '';
     let imageToken = 0;
@@ -2741,8 +2974,7 @@
         activeWeight = pickInitialWeight(tierVariants, activeWeight);
       }
 
-      let variant = tierVariants.find(v => v.correctedWeight === activeWeight);
-      if (!variant) variant = tierVariants[0];
+      let variant = pickTierVariant(tierVariants, activeWeight, priceDirection) || tierVariants[0];
       if (!variant) return;
       activeWeight = variant.correctedWeight;
       currentVariant = variant;
@@ -3568,8 +3800,32 @@
     return checked.includes('all') || !checked.length ? ['all'] : checked;
   }
 
+  // Shows the current Notification Filter choices in words under each chip group.
+  function updateNotificationFilterSummaries() {
+    const writeSummary = (containerSelector, summarySelector, allLabel) => {
+      const summary = $(summarySelector);
+      const container = $(containerSelector);
+      if (!summary || !container) return;
+      const values = getChipValues(container);
+      if (values.includes('all')) {
+        summary.textContent = allLabel;
+        return;
+      }
+      const labels = $$('input[type="checkbox"]:checked', container).map(box =>
+        box.nextElementSibling ? box.nextElementSibling.textContent.trim() : box.value
+      );
+      summary.textContent = `Alerts cover: ${labels.join(', ')}.`;
+    };
+    writeSummary('#tier-chips', '#tier-summary', 'Alerts cover all tiers.');
+    writeSummary('#weight-chips', '#weight-summary', 'Alerts cover all weights.');
+  }
+
   function updateSelectedProductsCount() {
-    const count = $$('#product-select input[type="checkbox"]:checked').length;
+    // Before the product list is built, show the saved choice count so it is not
+    // reported as 0 while the flower list is still loading.
+    const count = $$('#product-select .product-select-item').length
+      ? $$('#product-select input[type="checkbox"]:checked').length
+      : (currentSettings.specificProducts || []).length;
     const el = $('#products-selected-count');
     if (el) el.textContent = `${count} product${count === 1 ? '' : 's'} selected`;
   }
@@ -3720,7 +3976,12 @@
     } catch (error) {
       console.error('Test notification failed:', error);
       button.textContent = 'Error Sending';
-      showToast('Test notification failed. Check your Ntfy settings.');
+      const checks = [];
+      if (config.ntfyAppEnabled) checks.push('Ntfy topic');
+      if (config.ntfyEmailEnabled) checks.push('email address');
+      checks.push('Ntfy server');
+      const checkList = checks.length > 2 ? `${checks.slice(0, -1).join(', ')} and ${checks[checks.length - 1]}` : checks.join(' and ');
+      showToast(`Test notification failed. Check your ${checkList}.`);
     }
 
     setTimeout(() => {
@@ -3730,13 +3991,161 @@
     }, 5000);
   }
 
+  // Builds the Appearance pickers from the lists and descriptions in appearance.js.
+  function renderAppearancePickers() {
+    const themePicker = $('#theme-picker');
+    if (themePicker && !themePicker.children.length) {
+      let group = '';
+      themePicker.innerHTML = THEME_LIST.map(theme => {
+        const nextGroup = theme.light ? (theme.id.startsWith('white-') ? 'White' : 'Light') : 'Dark';
+        const groupHtml = nextGroup !== group ? `<div class="color-picker-group">${nextGroup}</div>` : '';
+        group = nextGroup;
+        return `${groupHtml}<button type="button" class="color-swatch" role="radio" aria-checked="false" tabindex="-1" data-value="${escapeHtml(theme.id)}" title="${escapeHtml(theme.label)}">
+          <span class="color-swatch-chip" style="--sw-bg:${escapeHtml(theme.swatchBg || '#111111')};--sw-accent:${escapeHtml(theme.swatchAccent || '#e50914')}" aria-hidden="true"></span>
+          <span class="color-swatch-name">${escapeHtml(theme.label)}</span>
+        </button>`;
+      }).join('');
+    }
+
+    const designPicker = $('#design-picker');
+    if (designPicker && !designPicker.children.length) {
+      designPicker.innerHTML = DESIGN_LIST.map(design => `
+        <button type="button" class="option-card" role="radio" aria-checked="false" tabindex="-1" data-value="${escapeHtml(design.id)}">
+          <span class="option-card-icon sample-${escapeHtml(design.id)}" aria-hidden="true">Aa</span>
+          <span class="option-card-copy">
+            <span class="option-card-title">${escapeHtml(design.label)}</span>
+            <span class="option-card-desc">${escapeHtml(design.desc || '')}</span>
+          </span>
+          <span class="option-card-check" aria-hidden="true"></span>
+        </button>`).join('');
+    }
+
+    const layoutPicker = $('#layout-picker');
+    if (layoutPicker && !layoutPicker.children.length) {
+      layoutPicker.innerHTML = LAYOUT_LIST.map(layout => `
+        <button type="button" class="option-card" role="radio" aria-checked="false" tabindex="-1" data-value="${escapeHtml(layout.id)}">
+          <span class="option-card-icon layout-sample layout-${escapeHtml(layout.id)}" aria-hidden="true"></span>
+          <span class="option-card-copy">
+            <span class="option-card-title">${escapeHtml(layout.label)}</span>
+            <span class="option-card-desc">${escapeHtml(layout.desc || '')}</span>
+          </span>
+          <span class="option-card-check" aria-hidden="true"></span>
+        </button>`).join('');
+    }
+  }
+
+  function setPickerValue(picker, value) {
+    if (!picker) return;
+    const buttons = $$('[role="radio"]', picker);
+    if (!buttons.length) return;
+    let found = false;
+    buttons.forEach(button => {
+      const active = !found && button.dataset.value === value;
+      if (active) found = true;
+      button.setAttribute('aria-checked', String(active));
+      button.tabIndex = active ? 0 : -1;
+    });
+    if (!found) buttons[0].tabIndex = 0;
+  }
+
+  function updateAppearancePreview() {
+    const preview = $('#appearance-preview');
+    if (!preview) return;
+    const design = DESIGNS.includes(currentSettings.design) ? currentSettings.design : 'classic';
+    const layout = LAYOUTS.includes(currentSettings.layout) ? currentSettings.layout : 'classic';
+    preview.className = `appearance-preview preview-theme-${design} preview-layout-${layout}`;
+  }
+
+  function syncAppearanceControls() {
+    setPickerValue($('#theme-picker'), currentSettings.theme);
+    setPickerValue($('#design-picker'), currentSettings.design);
+    setPickerValue($('#layout-picker'), currentSettings.layout);
+    updateAppearancePreview();
+  }
+
+  function getPickerValue(picker, fallback) {
+    if (!picker) return fallback;
+    const active = $('[role="radio"][aria-checked="true"]', picker);
+    return active && active.dataset.value ? active.dataset.value : fallback;
+  }
+
+  function selectAppearanceOption(picker, button) {
+    if (!picker || !button) return;
+    const value = button.dataset.value;
+    if (!value) return;
+    setPickerValue(picker, value);
+    // Saves through the normal settings path, so the page and preview update at once.
+    autoSaveSettingsFromForm();
+  }
+
+  function initAppearancePickers(modal) {
+    renderAppearancePickers();
+    $$('.color-picker, .option-cards', modal).forEach(picker => {
+      picker.addEventListener('click', event => {
+        const button = event.target.closest('[role="radio"]');
+        if (!button || !picker.contains(button)) return;
+        selectAppearanceOption(picker, button);
+      });
+      picker.addEventListener('keydown', event => {
+        const keys = ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Home', 'End'];
+        if (!keys.includes(event.key)) return;
+        const buttons = $$('[role="radio"]', picker);
+        const current = buttons.indexOf(document.activeElement);
+        if (current < 0) return;
+        event.preventDefault();
+        let next = current;
+        if (event.key === 'Home') next = 0;
+        else if (event.key === 'End') next = buttons.length - 1;
+        else {
+          const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : -1;
+          next = (current + step + buttons.length) % buttons.length;
+        }
+        buttons[next].focus();
+        selectAppearanceOption(picker, buttons[next]);
+      });
+    });
+  }
+
+  function activateSettingsTab(modal, name) {
+    const tabs = $$('.settings-tab', modal);
+    if (!tabs.some(tab => tab.dataset.tab === name)) return false;
+    tabs.forEach(tab => {
+      const isActive = tab.dataset.tab === name;
+      tab.classList.toggle('active', isActive);
+      tab.setAttribute('aria-selected', String(isActive));
+      tab.tabIndex = isActive ? 0 : -1;
+    });
+    $$('.settings-tab-content', modal).forEach(content => {
+      content.classList.toggle('active', content.dataset.content === name);
+    });
+    const scroller = $('.modal-content', modal);
+    if (scroller) scroller.scrollTop = 0;
+    return true;
+  }
+
+  // The App & Email Setup fold opens when App or Email notifications are on. Its badge
+  // shows whether the section is in use while the fold is closed.
+  function syncAppEmailSetupFold(forceOpen = false) {
+    const fold = $('#app-email-setup');
+    if (!fold) return;
+    const appOn = $('#ntfy-enabled') ? $('#ntfy-enabled').checked : !!currentSettings.ntfyAppEnabled;
+    const emailOn = $('#email-enabled') ? $('#email-enabled').checked : !!currentSettings.ntfyEmailEnabled;
+    const state = $('#app-email-setup-state');
+    if (state) {
+      const active = appOn || emailOn;
+      state.textContent = active ? 'On' : 'Optional';
+      state.classList.toggle('is-on', active);
+    }
+    if (forceOpen) fold.open = true;
+  }
+
   function populateSettingsForm() {
-    const themeSelect = $('#theme-select');
     const intervalInput = $('#check-interval');
     const performanceToggle = $('#performance-mode');
-    if (themeSelect) themeSelect.value = currentSettings.theme;
+    const browserNotificationsToggle = $('#browser-notifications-enabled');
     if (intervalInput) intervalInput.value = currentSettings.checkInterval;
     if (performanceToggle) performanceToggle.checked = !!currentSettings.performanceMode;
+    if (browserNotificationsToggle) browserNotificationsToggle.checked = currentSettings.browserNotificationsEnabled !== false;
 
     const ntfyEnabled = $('#ntfy-enabled');
     const emailEnabled = $('#email-enabled');
@@ -3748,6 +4157,9 @@
     if (topicInput) topicInput.value = currentSettings.ntfyTopic || '';
     if (emailInput) emailInput.value = currentSettings.ntfyEmail || '';
     if (serverInput) serverInput.value = currentSettings.ntfyServer || DEFAULT_SETTINGS.ntfyServer;
+    const appEmailFold = $('#app-email-setup');
+    if (appEmailFold) appEmailFold.open = !!(currentSettings.ntfyAppEnabled || currentSettings.ntfyEmailEnabled);
+    syncAppEmailSetupFold();
 
     const notifyNew = $('#notify-new');
     const notifyStock = $('#notify-stock');
@@ -3758,11 +4170,16 @@
 
     setChipValues($('#tier-chips'), currentSettings.notificationTiers);
     setChipValues($('#weight-chips'), currentSettings.notificationWeights);
+    updateNotificationFilterSummaries();
+    syncAppearanceControls();
 
     renderSettingsProductList();
   }
 
   function collectSettingsFromForm() {
+    const themeValue = getPickerValue($('#theme-picker'), currentSettings.theme || 'red');
+    const designValue = getPickerValue($('#design-picker'), currentSettings.design || 'classic');
+    const layoutValue = getPickerValue($('#layout-picker'), currentSettings.layout || 'classic');
     return {
       checkInterval: Math.min(240, Math.max(1, parseInt($('#check-interval') ? $('#check-interval').value : '5', 10) || DEFAULT_SETTINGS.checkInterval)),
       notificationTiers: getChipValues($('#tier-chips')),
@@ -3770,23 +4187,34 @@
       notifyNew: $('#notify-new') ? $('#notify-new').checked : true,
       notifyStock: $('#notify-stock') ? $('#notify-stock').checked : true,
       notifyRemoved: $('#notify-removed') ? $('#notify-removed').checked : true,
-      specificProducts: $$('#product-select input[type="checkbox"]:checked').map(box => box.value),
+      // Keep saved choices when the product list is not loaded yet (for example, before the first fetch).
+      specificProducts: $$('#product-select .product-select-item').length
+        ? $$('#product-select input[type="checkbox"]:checked').map(box => box.value)
+        : (currentSettings.specificProducts || []).slice(),
       ntfyAppEnabled: $('#ntfy-enabled') ? $('#ntfy-enabled').checked : false,
       ntfyEmailEnabled: $('#email-enabled') ? $('#email-enabled').checked : false,
       ntfyTopic: $('#ntfy-topic') ? $('#ntfy-topic').value.trim() : '',
       ntfyServer: $('#ntfy-server') && $('#ntfy-server').value.trim() ? $('#ntfy-server').value.trim() : DEFAULT_SETTINGS.ntfyServer,
       ntfyEmail: $('#ntfy-email') ? $('#ntfy-email').value.trim() : '',
       performanceMode: $('#performance-mode') ? $('#performance-mode').checked : false,
-      theme: $('#theme-select') && $('#theme-select').value === 'blue' ? 'blue' : 'red'
+      theme: THEMES.includes(themeValue) ? themeValue : 'red',
+      design: DESIGNS.includes(designValue) ? designValue : 'classic',
+      layout: LAYOUTS.includes(layoutValue) ? layoutValue : 'classic',
+      browserNotificationsEnabled: $('#browser-notifications-enabled') ? $('#browser-notifications-enabled').checked : true
     };
   }
 
   function applySettings(newSettings) {
     const oldInterval = currentSettings.checkInterval;
+    const notificationsWereEnabled = currentSettings.browserNotificationsEnabled !== false;
     currentSettings = { ...DEFAULT_SETTINGS, ...newSettings };
     saveSettingsToStorage();
     applyTheme(currentSettings.theme);
+    applyDesign(currentSettings.design);
+    applyLayout(currentSettings.layout);
     applyPerformanceMode();
+    updateAppearancePreview();
+    if (notificationsWereEnabled && currentSettings.browserNotificationsEnabled === false) clearBrowserNotifications();
 
     if (oldInterval !== currentSettings.checkInterval) rescheduleCountdown();
   }
@@ -3810,18 +4238,38 @@
     if (!modal) return;
 
     // Tabs
-    $$('.settings-tab', modal).forEach(tab => {
-      tab.addEventListener('click', () => {
-        $$('.settings-tab', modal).forEach(other => {
-          const isActive = other === tab;
-          other.classList.toggle('active', isActive);
-          other.setAttribute('aria-selected', String(isActive));
-        });
-        $$('.settings-tab-content', modal).forEach(content => {
-          content.classList.toggle('active', content.dataset.content === tab.dataset.tab);
-        });
+    const tabsBar = $('.settings-tabs', modal);
+    const tabs = $$('.settings-tab', modal);
+    tabs.forEach(tab => {
+      tab.addEventListener('click', () => activateSettingsTab(modal, tab.dataset.tab));
+    });
+    if (tabsBar) {
+      tabsBar.addEventListener('keydown', event => {
+        const keys = ['ArrowRight', 'ArrowLeft', 'Home', 'End'];
+        if (!keys.includes(event.key)) return;
+        const current = tabs.indexOf(document.activeElement);
+        if (current < 0) return;
+        event.preventDefault();
+        let next = current;
+        if (event.key === 'Home') next = 0;
+        else if (event.key === 'End') next = tabs.length - 1;
+        else next = (current + (event.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
+        tabs[next].focus();
+        activateSettingsTab(modal, tabs[next].dataset.tab);
+      });
+    }
+    $$('[data-goto-tab]', modal).forEach(button => {
+      button.addEventListener('click', () => {
+        const target = button.dataset.gotoTab;
+        if (activateSettingsTab(modal, target)) {
+          const targetTab = tabs.find(item => item.dataset.tab === target);
+          if (targetTab) targetTab.focus();
+        }
       });
     });
+
+    // Appearance pickers
+    initAppearancePickers(modal);
 
     // Filter chips
     $$('.filter-chips', modal).forEach(group => {
@@ -3838,6 +4286,7 @@
         }
 
         if (!boxes.some(box => box.checked) && allBox) allBox.checked = true;
+        updateNotificationFilterSummaries();
       });
     });
 
@@ -3876,6 +4325,9 @@
     // Every change in the settings modal saves right away. The Save Settings button still saves and closes.
     modal.addEventListener('change', event => {
       if (event.target && event.target.id === 'product-search') return;
+      if (event.target && (event.target.id === 'ntfy-enabled' || event.target.id === 'email-enabled')) {
+        syncAppEmailSetupFold(!!event.target.checked);
+      }
       autoSaveSettingsFromForm();
     });
     // Text fields save as you type. The interval field saves on change, so the timer restarts once per edit.
@@ -3890,6 +4342,39 @@
     const saveButton = $('.save-settings', modal);
     if (saveButton) saveButton.addEventListener('click', saveSettingsFromForm);
 
+    const resetAppearanceButton = $('#reset-appearance-btn');
+    if (resetAppearanceButton) {
+      resetAppearanceButton.addEventListener('click', () => {
+        applySettings({ ...currentSettings, theme: 'red', design: 'classic', layout: 'classic' });
+        populateSettingsForm();
+        showToast('Appearance reset to defaults');
+      });
+    }
+
+    const resetSettingsButton = $('#reset-settings-btn');
+    if (resetSettingsButton) {
+      let resetTimer = null;
+      const resetLabel = resetSettingsButton.textContent;
+      const disarmReset = () => {
+        if (resetTimer) clearTimeout(resetTimer);
+        resetTimer = null;
+        resetSettingsButton.classList.remove('is-confirming');
+        resetSettingsButton.textContent = resetLabel;
+      };
+      resetSettingsButton.addEventListener('click', () => {
+        if (!resetSettingsButton.classList.contains('is-confirming')) {
+          resetSettingsButton.classList.add('is-confirming');
+          resetSettingsButton.textContent = 'Click Again to Confirm';
+          resetTimer = setTimeout(disarmReset, 4000);
+          return;
+        }
+        disarmReset();
+        applySettings({ ...DEFAULT_SETTINGS });
+        populateSettingsForm();
+        showToast('Settings reset to defaults');
+      });
+    }
+
     const forceRefreshButton = $('#force-refresh-btn');
     if (forceRefreshButton) forceRefreshButton.addEventListener('click', forceRefreshProducts);
   }
@@ -3898,7 +4383,7 @@
     const modal = $('#settings-modal');
     if (!modal) return;
     // The merchandise page keeps only merchandise in state. Use the flower cache for the
-    // Specific Products tab, and fetch the flower list once when there is no cache yet.
+    // Specific Products list, and fetch the flower list once when there is no cache yet.
     if (PAGE !== 'flower' && !state.products.length) {
       const cachedFlower = readCache('flower');
       if (cachedFlower) {
@@ -4245,19 +4730,19 @@
      ------------------------------------------------------------------------ */
 
   const BROWSER_NOTIFICATION_MAX_ROWS = 5;
-  const BROWSER_NOTIFICATION_OK_HIDE_MS = 5000;
-  const BROWSER_NOTIFICATION_ERROR_HIDE_MS = 8000;
+  const BROWSER_NOTIFICATION_STORAGE_KEY = 'litFarmsBrowserNotificationsV1';
+  const BROWSER_NOTIFICATION_MOBILE_QUERY = '(max-width: 940px)';
+  let browserNotificationSequence = 0;
+  let browserNotifications = [];
+  let browserNotificationMenuOpen = false;
+  let notificationButtonBumpTimer = null;
   const BROWSER_NOTIFICATION_ICONS = {
     bell: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"></path><path d="M13.73 21a2 2 0 0 1-3.46 0"></path></svg>',
     check: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"></path></svg>',
     alert: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4"></path><path d="M12 17h.01"></path><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path></svg>'
   };
   const BROWSER_NOTIFICATION_CLOSE_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg>';
-
-  let browserNotificationAutoTimer = null;
-  let browserNotificationHideTimer = null;
-  let browserNotificationShowFrame = null;
-  let browserNotificationReturnFocus = null;
+  const BROWSER_NOTIFICATION_CHEVRON_ICON = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"></polyline></svg>';
 
   function dataKindLabel(kind) {
     return kind === 'merch' ? 'Merchandise' : 'Flower';
@@ -4462,97 +4947,285 @@
     return sections.join('');
   }
 
-  function clearBrowserNotificationTimers() {
-    if (browserNotificationAutoTimer) {
-      clearTimeout(browserNotificationAutoTimer);
-      browserNotificationAutoTimer = null;
-    }
-    if (browserNotificationHideTimer) {
-      clearTimeout(browserNotificationHideTimer);
-      browserNotificationHideTimer = null;
-    }
-    if (browserNotificationShowFrame) {
-      cancelAnimationFrame(browserNotificationShowFrame);
-      browserNotificationShowFrame = null;
+  function isBrowserNotificationsEnabled() {
+    return currentSettings.browserNotificationsEnabled !== false;
+  }
+
+  function browserChangesSummary(changes) {
+    const parts = [];
+    const newCount = changes.new.length;
+    const stockCount = changes.stockChanged.length;
+    if (newCount) parts.push(`${newCount} new ${newCount === 1 ? 'product' : 'products'}`);
+    if (stockCount) parts.push(`${stockCount} ${stockCount === 1 ? 'product' : 'products'} with stock or price changes`);
+    return parts.join(' · ');
+  }
+
+  // The visible stack is kept in sessionStorage so it survives a page refresh and a
+  // move between the Flower and Merchandise pages in the same tab. It is only removed
+  // by the user (X), by turning in-browser notifications off, or when a newer notice
+  // replaces a "No changes" or "Check failed" notice.
+  function saveBrowserNotifications() {
+    try {
+      if (!browserNotifications.length) sessionStorage.removeItem(BROWSER_NOTIFICATION_STORAGE_KEY);
+      else sessionStorage.setItem(BROWSER_NOTIFICATION_STORAGE_KEY, JSON.stringify(browserNotifications));
+    } catch (error) {
+      // Storage can be full or blocked; the stack still works for this page.
     }
   }
 
-  function hideBrowserNotification() {
-    const panel = $('#browser-notification');
-    if (!panel) return;
-    clearBrowserNotificationTimers();
-    if (panel.hidden) return;
-    panel.classList.remove('is-visible');
-    const returnFocus = browserNotificationReturnFocus;
-    browserNotificationReturnFocus = null;
-    if (panel.contains(document.activeElement) && returnFocus && returnFocus.isConnected && typeof returnFocus.focus === 'function') {
-      returnFocus.focus();
-    }
-    if (motionDisabled()) {
-      panel.hidden = true;
-      return;
-    }
-    browserNotificationHideTimer = setTimeout(() => {
-      browserNotificationHideTimer = null;
-      if (!panel.classList.contains('is-visible')) panel.hidden = true;
-    }, 280);
+  function isKnownBrowserNotificationIcon(icon) {
+    return Object.prototype.hasOwnProperty.call(BROWSER_NOTIFICATION_ICONS, icon);
   }
 
-  function showBrowserNotification({ title, subtitle, tone = 'changes', icon = 'bell', bodyHtml = '', autoHideMs = 0 }) {
-    const panel = $('#browser-notification');
-    if (!panel) return;
-    clearBrowserNotificationTimers();
-    if (panel.hidden) {
-      const active = document.activeElement;
-      browserNotificationReturnFocus = active && active !== document.body ? active : null;
-    }
+  function normalizeBrowserNotificationTone(tone) {
+    return ['changes', 'none', 'error'].includes(tone) ? tone : 'changes';
+  }
 
-    const wasVisible = !panel.hidden && panel.classList.contains('is-visible');
-    panel.hidden = false;
-    panel.className = `browser-notification tone-${tone}${wasVisible ? ' is-visible' : ''}`;
-    panel.innerHTML = `
+  function newBrowserNotificationId() {
+    browserNotificationSequence += 1;
+    return `${Date.now().toString(36)}-${browserNotificationSequence}`;
+  }
+
+  function readStoredBrowserNotifications() {
+    try {
+      const raw = sessionStorage.getItem(BROWSER_NOTIFICATION_STORAGE_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      return parsed
+        .filter(entry => entry && typeof entry === 'object' && typeof entry.title === 'string' && typeof entry.bodyHtml === 'string')
+        .map(entry => ({
+          id: typeof entry.id === 'string' && entry.id ? entry.id : newBrowserNotificationId(),
+          title: entry.title,
+          subtitle: typeof entry.subtitle === 'string' ? entry.subtitle : '',
+          tone: normalizeBrowserNotificationTone(entry.tone),
+          icon: isKnownBrowserNotificationIcon(entry.icon) ? entry.icon : 'bell',
+          bodyHtml: sanitizeHtml(entry.bodyHtml),
+          collapsible: !!entry.collapsible,
+          collapsed: !!entry.collapsible && !!entry.collapsed
+        }));
+    } catch (error) {
+      return [];
+    }
+  }
+
+  function createBrowserNotificationElement(entry) {
+    const collapsed = entry.collapsible && entry.collapsed;
+    const toggleLabel = collapsed ? 'Show details' : 'Hide details';
+    const item = document.createElement('article');
+    item.className = `bn-item tone-${entry.tone}${entry.collapsible ? ' is-collapsible' : ''}${collapsed ? ' is-collapsed' : ''}`;
+    item.dataset.notificationId = entry.id;
+    item.innerHTML = `
       <div class="bn-header">
-        <span class="bn-icon" aria-hidden="true">${BROWSER_NOTIFICATION_ICONS[icon] || BROWSER_NOTIFICATION_ICONS.bell}</span>
+        <span class="bn-icon" aria-hidden="true">${BROWSER_NOTIFICATION_ICONS[entry.icon] || BROWSER_NOTIFICATION_ICONS.bell}</span>
         <div class="bn-heading">
-          <p class="bn-title">${escapeHtml(title)}</p>
-          <p class="bn-subtitle">${escapeHtml(subtitle)}</p>
+          <p class="bn-title">${escapeHtml(entry.title)}</p>
+          <p class="bn-subtitle">${escapeHtml(entry.subtitle)}</p>
         </div>
+        ${entry.collapsible ? `<button type="button" class="bn-toggle" aria-expanded="${collapsed ? 'false' : 'true'}" aria-label="${toggleLabel}" title="${toggleLabel}">${BROWSER_NOTIFICATION_CHEVRON_ICON}</button>` : ''}
         <button type="button" class="bn-close" aria-label="Dismiss notification" title="Dismiss">${BROWSER_NOTIFICATION_CLOSE_ICON}</button>
       </div>
-      <div class="bn-body">${bodyHtml}</div>
+      <div class="bn-body">${sanitizeHtml(entry.bodyHtml)}</div>
     `;
+    return item;
+  }
 
-    if (!wasVisible) {
-      if (motionDisabled()) {
-        panel.classList.add('is-visible');
-      } else {
-        // Force a layout pass so the slide-in runs each time the panel opens.
-        void panel.offsetWidth;
-        browserNotificationShowFrame = requestAnimationFrame(() => {
-          browserNotificationShowFrame = null;
-          panel.classList.add('is-visible');
-        });
+  function isMobileNotificationLayout() {
+    return typeof window.matchMedia === 'function' && window.matchMedia(BROWSER_NOTIFICATION_MOBILE_QUERY).matches;
+  }
+
+  // Keeps the bottom-left panel, the mobile bell button, and the count badge in sync.
+  // On wide screens the panel is visible while it has notifications. On phones and small
+  // tablets the panel stays closed until the bell button opens it.
+  function syncBrowserNotificationUi(options = {}) {
+    const stack = $('#browser-notification');
+    const button = $('#notification-button');
+    const count = $('#notification-count');
+    if (!stack) return;
+    const total = browserNotifications.length;
+    const hasItems = total > 0 && isBrowserNotificationsEnabled();
+    const mobile = isMobileNotificationLayout();
+    const open = mobile && hasItems && browserNotificationMenuOpen;
+
+    if (button) {
+      button.hidden = !hasItems;
+      button.classList.toggle('is-open', open);
+      button.setAttribute('aria-expanded', String(open));
+      const label = hasItems
+        ? `${open ? 'Close' : 'Open'} notifications, ${total} ${total === 1 ? 'notice' : 'notices'}`
+        : 'Open notifications';
+      button.setAttribute('aria-label', label);
+      button.title = open ? 'Close notifications' : 'Notifications';
+    }
+    if (count) {
+      count.textContent = String(total);
+      count.hidden = !hasItems;
+    }
+
+    if (!hasItems) {
+      browserNotificationMenuOpen = false;
+      stack.classList.remove('is-visible', 'is-open');
+      stack.hidden = true;
+      return;
+    }
+
+    if (mobile) {
+      stack.classList.remove('is-visible');
+      stack.hidden = false;
+      if (open !== stack.classList.contains('is-open')) {
+        // Force a layout pass so the popup animation runs when it opens.
+        if (open && !motionDisabled()) void stack.offsetWidth;
+        stack.classList.toggle('is-open', open);
       }
+      if (open && options.scrollToEnd !== false) stack.scrollTop = stack.scrollHeight;
+      return;
     }
 
-    if (autoHideMs > 0) {
-      browserNotificationAutoTimer = setTimeout(() => {
-        browserNotificationAutoTimer = null;
-        hideBrowserNotification();
-      }, autoHideMs);
+    browserNotificationMenuOpen = false;
+    stack.classList.remove('is-open');
+    stack.hidden = false;
+    if (!stack.classList.contains('is-visible')) {
+      // Force a layout pass so the slide-in runs the first time the stack opens.
+      if (!motionDisabled()) void stack.offsetWidth;
+      stack.classList.add('is-visible');
     }
+    if (options.scrollToEnd) stack.scrollTop = stack.scrollHeight;
+  }
+
+  function openBrowserNotificationMenu() {
+    if (!browserNotifications.length || !isMobileNotificationLayout()) return;
+    browserNotificationMenuOpen = true;
+    syncBrowserNotificationUi({ scrollToEnd: true });
+  }
+
+  function closeBrowserNotificationMenu(options = {}) {
+    if (!browserNotificationMenuOpen) return;
+    browserNotificationMenuOpen = false;
+    syncBrowserNotificationUi();
+    if (options.returnFocus) {
+      const button = $('#notification-button');
+      if (button && !button.hidden) button.focus();
+    }
+  }
+
+  function toggleBrowserNotificationMenu() {
+    if (browserNotificationMenuOpen) closeBrowserNotificationMenu();
+    else openBrowserNotificationMenu();
+  }
+
+  // New notice while the menu is closed: the bell bumps, the count pops, and a ring pulses out.
+  function bumpNotificationButton() {
+    const button = $('#notification-button');
+    if (!button || !isMobileNotificationLayout() || motionDisabled()) return;
+    button.classList.remove('is-bumping');
+    void button.offsetWidth;
+    button.classList.add('is-bumping');
+    if (notificationButtonBumpTimer) clearTimeout(notificationButtonBumpTimer);
+    notificationButtonBumpTimer = setTimeout(() => {
+      button.classList.remove('is-bumping');
+      notificationButtonBumpTimer = null;
+    }, 780);
+  }
+
+  function restoreBrowserNotifications() {
+    if (!isBrowserNotificationsEnabled()) return;
+    const stack = $('#browser-notification');
+    if (!stack) return;
+    browserNotifications = readStoredBrowserNotifications();
+    if (!browserNotifications.length) return;
+    const fragment = document.createDocumentFragment();
+    browserNotifications.forEach(entry => fragment.appendChild(createBrowserNotificationElement(entry)));
+    stack.appendChild(fragment);
+    syncBrowserNotificationUi({ scrollToEnd: true });
+  }
+
+  function setBrowserNotificationCollapsed(item, collapsed) {
+    if (!item || !item.classList.contains('is-collapsible')) return;
+    item.classList.toggle('is-collapsed', collapsed);
+    const toggle = $('.bn-toggle', item);
+    if (toggle) {
+      toggle.setAttribute('aria-expanded', String(!collapsed));
+      const label = collapsed ? 'Show details' : 'Hide details';
+      toggle.setAttribute('aria-label', label);
+      toggle.title = label;
+    }
+    const entry = browserNotifications.find(notification => notification.id === item.dataset.notificationId);
+    if (entry) {
+      entry.collapsed = collapsed;
+      saveBrowserNotifications();
+    }
+  }
+
+  function toggleBrowserNotification(item) {
+    if (!item || !item.classList.contains('is-collapsible')) return;
+    setBrowserNotificationCollapsed(item, !item.classList.contains('is-collapsed'));
+  }
+
+  function removeBrowserNotificationItem(item) {
+    if (!item) return;
+    browserNotifications = browserNotifications.filter(entry => entry.id !== item.dataset.notificationId);
+    item.remove();
+    if (!browserNotifications.length) browserNotificationMenuOpen = false;
+    syncBrowserNotificationUi();
+    saveBrowserNotifications();
+  }
+
+  function clearBrowserNotifications() {
+    browserNotifications = [];
+    browserNotificationMenuOpen = false;
+    const stack = $('#browser-notification');
+    if (stack) stack.innerHTML = '';
+    syncBrowserNotificationUi();
+    saveBrowserNotifications();
+  }
+
+  // Notifications stay until the user closes them with X. A new notification folds older
+  // product updates into a short header (the user can open them again) and replaces a
+  // visible "No changes" or "Check failed" notice.
+  function showBrowserNotification({ title, subtitle, tone = 'changes', icon = 'bell', bodyHtml = '', collapsible = false }) {
+    if (!isBrowserNotificationsEnabled()) return;
+    const stack = $('#browser-notification');
+    if (!stack) return;
+
+    // Drop notices that are not product updates and fold every older product update.
+    browserNotifications = browserNotifications.filter(entry => entry.collapsible);
+    $$('.bn-item', stack).forEach(item => {
+      if (item.classList.contains('is-collapsible')) setBrowserNotificationCollapsed(item, true);
+      else item.remove();
+    });
+
+    const entry = {
+      id: newBrowserNotificationId(),
+      title,
+      subtitle,
+      tone: normalizeBrowserNotificationTone(tone),
+      icon: isKnownBrowserNotificationIcon(icon) ? icon : 'bell',
+      bodyHtml: bodyHtml || '',
+      collapsible: !!collapsible,
+      collapsed: false
+    };
+    browserNotifications.push(entry);
+    stack.appendChild(createBrowserNotificationElement(entry));
+    const mobile = isMobileNotificationLayout();
+    // Sync first so the bell is visible, then bump it: the icon bumps, the count pops and a ring
+    // pulses out, like the cart when an item is added.
+    syncBrowserNotificationUi({ scrollToEnd: !mobile || browserNotificationMenuOpen });
+    if (mobile && !browserNotificationMenuOpen) bumpNotificationButton();
+    saveBrowserNotifications();
   }
 
   function showChangesBrowserNotification(kind, changes, options = {}) {
     const fromVisit = !!options.fromVisit;
     const label = dataKindLabel(kind);
     const time = formatBrowserNotificationTime();
+    const summary = browserChangesSummary(changes);
     showBrowserNotification({
       title: fromVisit ? 'Changed since your last visit' : `${label} update`,
-      subtitle: fromVisit ? `${label} · checked at ${time}` : `Update check · ${time}`,
+      subtitle: fromVisit ? `${label} · ${summary} · ${time}` : `Update check · ${summary} · ${time}`,
       tone: 'changes',
       icon: 'bell',
-      bodyHtml: browserChangesBodyHtml(changes, kind)
+      bodyHtml: browserChangesBodyHtml(changes, kind),
+      collapsible: true
     });
   }
 
@@ -4563,8 +5236,7 @@
       subtitle: `${label} · checked at ${formatBrowserNotificationTime()}`,
       tone: 'none',
       icon: 'check',
-      bodyHtml: '<p class="bn-empty-text">No new products, stock changes, or price changes since the last check.</p>',
-      autoHideMs: BROWSER_NOTIFICATION_OK_HIDE_MS
+      bodyHtml: '<p class="bn-empty-text">No new products, stock changes, or price changes since the last check.</p>'
     });
   }
 
@@ -4575,8 +5247,7 @@
       subtitle: `${label} · checked at ${formatBrowserNotificationTime()}`,
       tone: 'error',
       icon: 'alert',
-      bodyHtml: '<p class="bn-empty-text">Could not reach LitFarms for this check. The app tries again at the next check.</p>',
-      autoHideMs: BROWSER_NOTIFICATION_ERROR_HIDE_MS
+      bodyHtml: '<p class="bn-empty-text">Could not reach LitFarms for this check. The app tries again at the next check.</p>'
     });
   }
 
@@ -4956,12 +5627,48 @@
     const retryButton = $('#retry-button');
     if (retryButton) retryButton.addEventListener('click', manualReload);
 
+    const floatingCartButton = $('#floating-cart-button');
+    if (floatingCartButton) floatingCartButton.addEventListener('click', openCartModal);
+    const floatingCartOpen = $('#floating-cart-open');
+    if (floatingCartOpen) floatingCartOpen.addEventListener('click', openCartModal);
+
     const browserNotification = $('#browser-notification');
     if (browserNotification) {
       browserNotification.addEventListener('click', event => {
-        if (event.target.closest('.bn-close')) hideBrowserNotification();
+        const item = event.target.closest('.bn-item');
+        if (!item) return;
+        if (event.target.closest('.bn-close')) {
+          removeBrowserNotificationItem(item);
+          return;
+        }
+        if (event.target.closest('.bn-toggle')) {
+          toggleBrowserNotification(item);
+          return;
+        }
+        if (item.classList.contains('is-collapsed') && event.target.closest('.bn-header')) {
+          toggleBrowserNotification(item);
+        }
       });
     }
+    const notificationButton = $('#notification-button');
+    if (notificationButton) notificationButton.addEventListener('click', toggleBrowserNotificationMenu);
+    document.addEventListener('pointerdown', event => {
+      if (!browserNotificationMenuOpen) return;
+      const stack = $('#browser-notification');
+      const button = $('#notification-button');
+      if ((stack && stack.contains(event.target)) || (button && button.contains(event.target))) return;
+      closeBrowserNotificationMenu();
+    });
+    if (typeof window.matchMedia === 'function') {
+      const mobileQuery = window.matchMedia(BROWSER_NOTIFICATION_MOBILE_QUERY);
+      const handleNotificationLayoutChange = () => {
+        browserNotificationMenuOpen = false;
+        syncBrowserNotificationUi({ scrollToEnd: true });
+      };
+      if (mobileQuery.addEventListener) mobileQuery.addEventListener('change', handleNotificationLayoutChange);
+      else if (mobileQuery.addListener) mobileQuery.addListener(handleNotificationLayoutChange);
+    }
+    restoreBrowserNotifications();
 
     const backToTopButton = $('#back-to-top');
     if (backToTopButton) backToTopButton.addEventListener('click', scrollPageToTop);
@@ -5065,8 +5772,7 @@
         closeModal(openModals[openModals.length - 1]);
         return;
       }
-      const notice = $('#browser-notification');
-      if (notice && !notice.hidden) hideBrowserNotification();
+      if (browserNotificationMenuOpen) closeBrowserNotificationMenu({ returnFocus: true });
     });
   }
 

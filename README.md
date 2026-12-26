@@ -10,7 +10,7 @@ This is an independent, unofficial project and is not affiliated with, endorsed 
 
 - **Flower page** (`index.html`): THC Compliant flower only, filtered from `https://litfarms.com/products.json`. Page title: `LitFarms | Unofficial Product Tracker`.
 - **Merchandise page** (`merch.html`): Official LIT apparel and accessories from `https://litfarms.com/collections/lit-merchandise/products.json`. Page title: `LitFarms | Unofficial Product Tracker — Merchandise`.
-- Both pages share the same tiled top bar, the **Lit Farms** logo with a white **Product Tracker** tag, the **Next Check in** timer, the settings and cart buttons, and the footer
+- Both pages share the same tiled top bar, the **Lit Farms** logo with a white **Product Tracker** tag, the **Next Check in** timer, the settings and cart buttons, the floating cart, and the footer
 - Filters and settings save as you change them and stay after a page refresh. Only the search boxes clear on refresh
 
 ## Features
@@ -27,6 +27,7 @@ This is an independent, unofficial project and is not affiliated with, endorsed 
 - Detailed pricing by tier and weight
 - Stock status indicators with "In Stock" and "Out of Stock" states
 - Add to Cart functionality for in-stock items
+- Floating cart in the bottom-right corner: on wide screens (941 px and wider) it shows a small cart summary with the item count, up to three items, and the total; on tablets and phones (940 px and narrower) it becomes a round cart icon. Both open the cart popup. When you add an item, a small copy of the product flies from the Add to Cart button to the cart, then the cart bumps, the count pops, and a ring pulses out
 - Refresh countdown in the header. The timer shows the colored dot and the time; hovering over it slides the **Next Check in** label in on the left of the time, and the label slides out when the pointer leaves. Both pages share one countdown, so it keeps running when you switch pages
 - Footer that always reaches the end of the page, even when the product list is short, with a **Back to top** button and an independence disclaimer
 
@@ -37,7 +38,7 @@ This is an independent, unofficial project and is not affiliated with, endorsed 
 - Description and Details: a **Description** label sits above the description, and a **Details** grid lists only the facts that are not shown elsewhere: total cannabinoids from the COA and price per gram. Strain type, tier, weight, and stock state each appear once, on the image badge, the active tier tab, the weight choices, and the stock label beside the price
 - Cannabinoid Profile: a **Cannabinoid Profile** label sits above the chart panel, in line with the Description and Details labels. The panel shows the values read from the linked COA PDF: the tested cannabinoids as a ranked bar chart (highest at the top), all 11 tested cannabinoids (CBC, CBD, CBDA, CBDV, CBG, CBGA, CBN, Δ8-THC, Δ9-THC, THCA, THCV) with values reported as ND (not detected) at the bottom as 0%, and the lab name, detected count, and batch number at the top (for example `Badger Labs · 3/11 detected · Batch DEC1526A-POT`). The **View actual COA PDF** link sits on the right of the label row and opens the PDF in Google's PDF viewer (`docs.google.com/viewer`)
 - Footer: the **Add to Cart** button adds the selected variant to the local cart, with a note that checkout finishes on litfarms.com. For an out-of-stock item the button is disabled
-- Popup bars: on screens 821 px and wider, the top bar slides up out of view above the dark overlay when a popup opens and slides back down when it closes. The filter bar does the same on screens 941 px and wider, where it is pinned to the top. On narrower screens the bars are not pinned to the top, so they stay in place. The page behind an open popup does not scroll
+- Popup bars: on screens 821 px and wider, the top bar slides up out of view above the dark overlay when a popup opens and slides back down when it closes. The filter bar does the same on screens 941 px and wider, where it is pinned to the top. With the Left Sidebar and Right Sidebar filter bar locations, the side rail slides out of view instead. On narrower screens the bars are not pinned to the top, so they stay in place. The page behind an open popup does not scroll
 - Clicking a product thumbnail opens the same popup; clicking the image inside the popup opens the lightbox
 - On desktop, the product image stays centered vertically on the left while the popup content scrolls
 - The **View on LitFarms** link in the popup header, next to the close button, opens the product page for the selected variant in a new tab
@@ -47,6 +48,7 @@ This is an independent, unofficial project and is not affiliated with, endorsed 
 - Group Tiers view, on by default, that separates products into 28G Smalls, Essential, Preferred, and Supreme accordion panels with product counts. 28G Smalls is the first panel
 - **Group Tiers** sits in the **View Options** dropdown at the end of the filter bar. Turn it off there to see the flat product grid
 - Each panel header uses LitFarms-style seamless tiled monogram artwork (`assets/litfarms-monogram-tile.png`, a repeating quatrefoil lattice with L, I, and T monograms and a slow diagonal drift) at a darker strength than the top bar and footer, so the top bar and footer stand out more. A colored left bar marks the tier
+- The Supreme panel header uses the tile artwork in Supreme red (`#ed1c24`) over a red-tinted header, so the tiles match the Supreme tier group
 - The tier name sits in large italic display type on the left with its tagline below it (Everyday quality, Elevated selection, Top shelf, Big value). The product count and circular arrow button sit on the right. All text and buttons in each header are centered vertically
 - The products of each tier sit inside the same panel below its header
 - Click a panel header to open or close it: the products slide down quickly when the panel opens and slide up and fade out when it closes (about 0.2 seconds). The arrow turns at the same time
@@ -64,14 +66,15 @@ This is an independent, unofficial project and is not affiliated with, endorsed 
   - Name (A-Z, Z-A)
   - Date (Newest, Oldest)
   - Price (Low to High, High to Low)
+- Price sorts pick the variant that puts each product in the right place: the cheapest price for Low to High and the most expensive price for High to Low, across every tier and weight that passes the current filters. The product card switches its tier and weight to that variant, so the listed order always matches the prices on screen, also with Group Tiers off. When a product has an in-stock variant, the sort and the card use in-stock variants only
 - **View Options** dropdown with four switches: **Group Tiers** (on by default), **In Stock Only** (on by default), **On Sale Only** (off by default), and **28G Smalls as a Tier** (on by default). You can flip several switches in one visit. The trigger lights up when any switch differs from the default view
 - Dropdown text is centered vertically in every dropdown box
 - Left and Right arrow keys work on all single-choice dropdowns (sort, accent color, and product options). With the dropdown closed they pick the previous or next value right away; with the menu open they move the highlight. Multi-select dropdowns (tier, strain type, weight) ignore Left and Right and use Up and Down to move and Enter or Space to choose. The View Options menu uses Up and Down to move, Enter or Space to switch an option, and Escape to close
-- Always-visible filter bar that stretches to the screen edges and keeps every control in one row whenever it fits:
+- Classic filter bar location: an always-visible filter bar that stretches to the screen edges and keeps every control in one row whenever it fits. In the Left Sidebar and Right Sidebar locations (941 px and wider), the same controls stack in a fixed side rail:
   - Wide screens (1001 px and up): search, the four filter dropdowns, and **View Options** sit in one row, and the search box takes the leftover width. The back-to-top button holds a slot at the right end
-  - 821 to 1000 px: search sits on its own row, and the four filter dropdowns and **View Options** share the next row. The back-to-top button sits at the right end down to 941 px; below that the bar scrolls away and the button floats at the bottom right
+  - 821 to 1000 px: search sits on its own row, and the four filter dropdowns and **View Options** share the next row. The back-to-top button sits at the right end down to 941 px; below that the bar scrolls away and the button floats at the bottom right next to the floating cart icon
   - Small screens (820 px and narrower): search on its own row, the four filter dropdowns in two rows of two, then **View Options** across the full width below them
-- Back to top button on the filter bar. It animates in after you scroll past two rows of products and animates out when you return to the top. On screens where the filter bar scrolls away (940 px and narrower), the button floats at the bottom right of the screen while it is shown
+- Back to top button on the filter bar. It animates in after you scroll past two rows of products and animates out when you return to the top. With the Left Sidebar or Right Sidebar filter bar location, it appears at the bottom of the side rail. On screens where the filter bar scrolls away (940 px and narrower), the button floats at the bottom right of the screen next to the floating cart icon while it is shown
 - Saved filters from older versions switch Group Tiers and 28G Smalls as a Tier on, then keep your own choices
 - Direct add-to-cart with a local cart and checkout on litfarms.com
 
@@ -108,11 +111,13 @@ This is an independent, unofficial project and is not affiliated with, endorsed 
   - Email notifications
   - In-browser notifications in a panel at the bottom-left corner of both pages
 - In-browser notification panel:
+  - Turn **In-Browser Notifications** on or off in **Settings → Notifications → Notification Methods**. It is on by default, and turning it off also clears any visible notifications
   - On page load, when the saved cache is more than 60 seconds old, fresh data is compared with the cache and the panel lists what changed since your last visit: new products, new variants, stock changes, and price changes
   - When the refresh timer reaches 0:00, the panel shows what the check found, or **No changes** when nothing changed, or **Check failed** when LitFarms cannot be reached
   - Flower changes show the tier and weight of each variant; merchandise changes show the option name (for example a color or size)
-  - The panel follows the same Notification Events switches as app and email notifications, and flower changes also follow the Notification Filters and Specific Products settings. Merchandise has no tier or weight filters. Removed products are not shown in the panel
-  - The close button or the Escape key dismisses the panel, and **No changes** closes on its own after a few seconds
+  - The panel follows the same Notification Events switches as app and email notifications, and flower changes also follow the Flower Filters and Specific Products settings. Merchandise has no tier or weight filters. Removed products are not shown in the panel
+  - Notifications stay until you close them with the X button. When a new notification arrives, older product updates fold into a short header; click the header or its arrow to open the update again. A visible **No changes** or **Check failed** notice is removed when the next notification arrives. The open stack is kept in the tab, so it stays visible after a reload or a switch between Flower and Merchandise until each notice is closed with X
+  - On phones and small tablets (940 px and narrower), the panel is a small menu. A round bell button in the bottom-left corner holds the notice count and opens the menu above it with the same pop-up animation as the cart. When a new notice arrives while the menu is closed, the bell bumps, the count pops, and a ring pulses out. Tap outside the menu, press Escape, or tap the bell again to close it. On wide screens the panel stays in the bottom-left corner as before
 - Granular notification settings:
   - Select specific products to monitor
   - Filter by product tiers
@@ -120,9 +125,20 @@ This is an independent, unofficial project and is not affiliated with, endorsed 
   - Choose notification types (new/stock/removed)
 
 ### Interface and Settings
-- Dark storefront UI with a red accent by default and an optional blue accent
-- Settings for theme accent color, performance mode, update frequency, Force Refresh Products, notifications, and stock alerts
-- The **Save Settings** button saves and closes the panel
+- **Settings tabs**: General, Appearance, Notifications, and Help. Changes save as you go on every tab, and the **Save Settings** button saves and closes the panel
+- **General** tab: **Update Frequency** (1 to 240 minutes), **Force Refresh Products**, **Performance Mode**, and **Reset All Settings** (click twice to confirm; the cart and saved product data stay)
+- **Appearance** tab: a live preview of the page plus all appearance controls
+  - **Colors**: 20 color presets as a swatch grid with Dark, White, and Light groups and a check mark on the current color. Colors changes only the colors. Dark colors: Classic Red (default), Classic Blue, Classic Green, Classic Violet, Deep Navy, Ultraviolet, Amber Glow, Rose Noir, Ocean Deep, Sunset, and Black Gold. White colors: White · Red, White · Blue, White · Green, and White · Violet. Light colors: Frost, Warm Sand, Cool Mint, Soft Blush, and Mono White. The dark colors use tinted dark surfaces with a matching accent. The white and light colors turn the page, cards, filters, popups, settings, cart, and notifications light; the tiled top bar, footer, and tier headers stay dark. The tier group accent line on the left always keeps its tier color in every preset. The preset list and the swatch colors live in `appearance.js`
+  - **Theme**: Classic (default), Modern, Flat, and Neon as description cards. Theme changes the overall look, not the colors, so it works with every Colors preset. Classic keeps the current design. Modern uses clean sans titles, rounded cards, and pill controls. Flat uses a solid dark top bar and footer, tier-colored tier headers with the tiled LIT monogram, square corners, and no shadows. Neon adds a stronger accent glow. Settings from before this option keep the style of their old preset (for example, Flat White starts as Mono White with the Flat theme)
+  - **Filter Bar Location**: Classic (default top bar and filter bar), Left Sidebar (filters in a fixed left column under the top bar), and Right Sidebar (brand, navigation, countdown, settings, cart button, and filters in a fixed right column), shown as small layout diagrams. The sidebar locations apply from 941 px and wider and switch to the Classic location on phones and small tablets. Every Colors preset and every Theme works with every filter bar location
+  - **Reset appearance to defaults** sets Colors to Classic Red, Theme to Classic, and Filter Bar Location to Classic
+- **Notifications** tab: one place for all alert settings
+  - **Notification Methods**: In-Browser, App (Ntfy), and Email switches
+  - **App & Email Setup**: a fold-out section that opens when App or Email notifications are turned on. It holds the Ntfy topic with **Generate**, email address, an **Advanced server** fold-out for a self-hosted Ntfy server, **Test Notifications**, and a **Setup Guide** button that opens the Help tab
+  - **Notification Events**: New Products, Stock & Price Changes, and Removed Products. Removed products go to app and email only
+  - **Flower Filters**: Tiers and Weights as checkable chips with a check mark when selected and a one-line summary of the current choice (for example, "Alerts cover: Preferred, Supreme."). The chips use theme colors, so the selected state stays clear and readable in every Colors preset and Theme. These filters pick which flower can trigger alerts and do not change the products shown on the page
+  - **Specific Products**: search and check exact products. When at least one is checked, alerts cover only those products and ignore the tier and weight filters
+- **Help** tab: fold-out guides for **How alerts work**, **Ntfy app and email setup**, **In-browser notifications**, **Filters and specific products**, **Troubleshooting**, and **Data and privacy**, with links to the Ntfy apps and the app version
 - Subtle UI motion: card spotlight that follows the mouse, tinted card hover borders, a moving light line on the header, light sweep and lift on primary buttons, small lifts on tabs and chips, icon moves, drifting tile backgrounds, the tier panel slide, and the top bar and filter bar slide when a popup opens or closes
 - Bouncy brand animation: only the **Lit Farms** words in the logo move. They spring in a short wave when you hover over the logo (Lit lifts, Farms dips) and spring back when the pointer leaves. The **Product Tracker** tag stays still, and its two words are the same white. Farms keeps its red accent through the animation. The bounce is off under reduced-motion and Performance Mode
 - **Performance mode** in Settings turns off hover effects, background motion, smooth scrolling, popup and bar slide transitions, and page transitions on both pages. Functional loading spinners keep spinning
@@ -141,7 +157,7 @@ This is an independent, unofficial project and is not affiliated with, endorsed 
 ### GitHub Pages
 This folder is ready to publish as a GitHub Pages site. All links and asset paths are relative, so the pages and local assets load from the `/litfarms-tracker/` subfolder. The empty `.nojekyll` file stops GitHub Pages from running Jekyll on the files.
 
-When you change `style.css`, `app.js`, `coa.js`, or `assets/litfarms-monogram-tile.png`, also change the `?v=3.4.0` version text on the links and scripts in `index.html` and `merch.html`, and on the tile URL in `style.css`. GitHub Pages caches files for 10 minutes, and the new version text makes browsers load the new files at once.
+When you change `style.css`, `app.js`, `appearance.js`, `coa.js`, or `assets/litfarms-monogram-tile.png`, also change the `?v=3.8.0` version text on the links and scripts in `index.html` and `merch.html`, and on the tile URL in `style.css`. GitHub Pages caches files for 10 minutes, and the new version text makes browsers load the new files at once.
 
 To publish from a fork or a copy of this repository:
 1. Open the repository on GitHub and go to **Settings → Pages**
@@ -173,7 +189,7 @@ In-browser notifications work with no setup on both pages. The steps below set u
 4. Use "Test Notifications" to check the setup
 
 ### Customizing Notifications
-1. Open settings (gear icon)
+1. Open settings (gear icon) and select the **Notifications** tab
 2. Select desired tiers (Essential, Preferred, Supreme, 28G Smalls, or All)
 3. Select desired weights (28G, 28G Smalls, 3.5G, or All)
 4. Choose notification types:
@@ -197,7 +213,7 @@ In-browser notifications work with no setup on both pages. The steps below set u
 - Products and merchandise data come from Shopify public product JSON endpoints (`litfarms.com/products.json` and `litfarms.com/collections/lit-merchandise/products.json`). Each page checks its own list at the update frequency. A successful fetch stores its time with the cached data and schedules the next check from that moment, so cache times and the countdown stay in step
 - `coa.js` fetches the linked COA PDF when a product popup opens, extracts the tested cannabinoid values and the lab name in the browser (from the PDF letterhead, legal text, or form fields), and caches the parsed result in local storage. COA links are opened through `https://docs.google.com/viewer?url=<encoded PDF URL>&embedded=true`
 - Tile artwork: `assets/litfarms-monogram-tile.png` (747×750, transparent) is a seamless 3×3 lattice of quatrefoil cells with the L, I, and T monograms. It is used for the top bar (header), the Group Tiers headers, and the footer background, shown at 300×300 px. The drift layer overhangs the element by 320 px and shifts by exactly one tile width and height per loop, so the pattern tiles without seams and the loop restart is invisible. The loop takes 38 seconds on the top bar, 30 seconds on the Group Tiers headers, and 46 seconds on the footer
-- Group Tiers and 28G Smalls as a Tier are on by default. The flower filter state (including both choices), merchandise category and sort, settings, the shared next-check time, and open or closed Group Tiers panels are stored in local storage (`litFarmsSettingsV2`, `litFarmsFilterStateV2`, `litFarmsMerchFiltersV1`, `litFarmsNextCheckAt`, `litFarmsCollapsedTiersV1`, `virtualCart`) along with cached product and COA data. The search boxes (flower, merchandise, and the product list search inside Settings → Products) are not stored
+- Group Tiers and 28G Smalls as a Tier are on by default. The flower filter state (including both choices), merchandise category and sort, settings, the shared next-check time, and open or closed Group Tiers panels are stored in local storage (`litFarmsSettingsV2`, `litFarmsFilterStateV2`, `litFarmsMerchFiltersV1`, `litFarmsNextCheckAt`, `litFarmsCollapsedTiersV1`, `virtualCart`) along with cached product and COA data. The search boxes (flower, merchandise, and the product list search inside Settings → Notifications) are not stored. The visible in-browser notification stack is stored in session storage (`litFarmsBrowserNotificationsV1`), so it stays visible across reloads and page switches in the same tab until each notice is closed with X
 - Custom dropdowns replace the native select popups: the open menu is placed before the active option is highlighted, so opening a dropdown never scrolls the page. Left and Right arrow keys change the value of single-choice dropdowns, even while they are closed
 - Real-time product monitoring with a configurable check interval (1 to 240 minutes)
 - Virtual cart system with checkout at `https://litfarms.com/cart/<variantId>:<quantity>,...`
@@ -223,7 +239,7 @@ The application is compatible with all modern browsers:
 ## Screenshots
 
 ### Flower Page
-![Default flower page with Group Tiers on, the 28G Smalls panel first, the tiled top bar, the compact timer, the one-row filter bar with View Options, and the darker tier panels](screenshots/flower-desktop.png)
+![Default flower page with Group Tiers on, the 28G Smalls panel first, the tiled top bar, the compact timer, the one-row filter bar with View Options, the darker tier panels, and the floating cart](screenshots/flower-desktop.png)
 
 ![Flower page in grid view, with Group Tiers turned off in View Options](screenshots/flower-grid.png)
 
@@ -241,7 +257,7 @@ The application is compatible with all modern browsers:
 ![Footer at the end of the page with the tiled monogram background, Back to top button, and the independence disclaimer](screenshots/flower-footer.png)
 
 ### Mobile
-![Default flower page on mobile with the tiled top bar, stacked filter bar, and 28G Smalls first](screenshots/flower-mobile.png)
+![Default flower page on mobile with the tiled top bar, stacked filter bar, 28G Smalls first, and the round cart button](screenshots/flower-mobile.png)
 
 ![Mobile filter bar with the strain type dropdown open](screenshots/flower-mobile-filters.png)
 
@@ -259,7 +275,7 @@ The application is compatible with all modern browsers:
 ![Merchandise page on mobile](screenshots/merch-mobile.png)
 
 ### Settings
-![Settings on the General tab with the accent color dropdown open and Performance Mode below it](screenshots/settings-desktop.png)
+![Settings modal on the Appearance tab with the live preview, Colors swatches, Theme cards, and Filter Bar Location cards](screenshots/settings-desktop.png)
 
 ## Credits
 
