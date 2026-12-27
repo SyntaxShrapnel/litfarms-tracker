@@ -29,6 +29,8 @@ jobs:
   record:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      HISTORY_BRANCH: lit-tracker-history
     steps:
       - name: Check out the tracker
         uses: actions/checkout@v4
@@ -41,10 +43,10 @@ jobs:
           set -euo pipefail
           # The + is needed: in a shallow clone, git cannot prove the new tip is a
           # fast-forward of the old shallow tip, so a plain fetch would reject it.
-          if git ls-remote --exit-code --heads origin lit-tracker-history >/dev/null 2>&1; then
-            git fetch --depth=1 origin +refs/heads/lit-tracker-history:refs/remotes/origin/lit-tracker-history
-            if git cat-file -e refs/remotes/origin/lit-tracker-history:price-history.json 2>/dev/null; then
-              git show refs/remotes/origin/lit-tracker-history:price-history.json > "$RUNNER_TEMP/history-before.json"
+          if git ls-remote --exit-code --heads origin "$HISTORY_BRANCH" >/dev/null 2>&1; then
+            git fetch --depth=1 origin "+refs/heads/$HISTORY_BRANCH:refs/remotes/origin/$HISTORY_BRANCH"
+            if git cat-file -e "refs/remotes/origin/$HISTORY_BRANCH:price-history.json" 2>/dev/null; then
+              git show "refs/remotes/origin/$HISTORY_BRANCH:price-history.json" > "$RUNNER_TEMP/history-before.json"
             fi
           fi
 
@@ -79,10 +81,10 @@ jobs:
           git read-tree --empty
           git update-index --add --cacheinfo "100644,$blob,price-history.json"
           tree=$(git write-tree)
-          if git rev-parse --verify --quiet refs/remotes/origin/lit-tracker-history >/dev/null; then
-            parent=$(git rev-parse refs/remotes/origin/lit-tracker-history)
+          if git rev-parse --verify --quiet "refs/remotes/origin/$HISTORY_BRANCH" >/dev/null; then
+            parent=$(git rev-parse "refs/remotes/origin/$HISTORY_BRANCH")
             commit=$(git commit-tree "$tree" -p "$parent" -m "Update flower price and stock history")
           else
             commit=$(git commit-tree "$tree" -m "Start flower price and stock history")
           fi
-          git push origin "$commit:refs/heads/lit-tracker-history"
+          git push origin "$commit:refs/heads/$HISTORY_BRANCH"
