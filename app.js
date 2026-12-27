@@ -1810,11 +1810,12 @@
      Price history and target price alerts (Flower page)
 
      The hourly GitHub job in .github/workflows/price-history.yml writes price and stock
-     history to price-history.json on the price-data branch. The popup reads that public
-     file and draws the chart. Target prices and Ntfy settings stay in this browser only.
+     history to price-history.json on the lit-tracker-history branch. That branch holds
+     only that file. The popup reads it and draws the chart. Target prices and Ntfy
+     settings stay in this browser only.
      ------------------------------------------------------------------------ */
 
-  const PRICE_HISTORY_BRANCH = 'price-data';
+  const PRICE_HISTORY_BRANCH = 'lit-tracker-history';
   const PRICE_HISTORY_FILE = 'price-history.json';
   const PRICE_HISTORY_REPO = { owner: 'SyntaxShrapnel', repo: 'litfarms-tracker' };
   const PRICE_HISTORY_CACHE_MS = 30 * 60 * 1000;

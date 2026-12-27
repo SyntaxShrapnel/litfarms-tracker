@@ -5,7 +5,7 @@
    Runs from the GitHub Actions workflow in .github/workflows/price-history.yml.
    It fetches the public LitFarms flower list, compares it with the history file,
    and writes the updated history file. The workflow commits that file to the
-   price-data branch.
+   lit-tracker-history branch. That branch holds only the history file.
 
    The history is sparse: one price point per day for every tier + weight line,
    one point for every price change, and one point for every stock change.
@@ -19,7 +19,7 @@
      node scripts/price-history.mjs --output <file> [--history <file>]
                                     [--source <url-or-file>] [--now <ISO date>]
 
-   History file format (price-data branch, price-history.json):
+   History file format (lit-tracker-history branch, price-history.json):
    {
      "v": 1,
      "start": "2026-12-26T17:00:00.000Z",   // time of hour 0
