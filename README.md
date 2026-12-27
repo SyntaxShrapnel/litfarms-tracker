@@ -11,7 +11,7 @@ This is an independent, unofficial project and is not affiliated with, endorsed 
 - **Flower page** (`index.html`): THC Compliant flower only, filtered from `https://litfarms.com/products.json`. Page title: `LitFarms | Unofficial Product Tracker`.
 - **Merchandise page** (`merch.html`): Official LIT apparel and accessories from `https://litfarms.com/collections/lit-merchandise/products.json`. Page title: `LitFarms | Unofficial Product Tracker — Merchandise`.
 - Both pages share the same tiled top bar, the **Lit Farms** logo with a white **Product Tracker** tag, the **Next Check in** timer, the settings and cart buttons, the floating cart, and the footer
-- Filters and settings save as you change them and stay after a page refresh. Only the search boxes clear on refresh
+- Filters and other settings save as you change them and stay after a page refresh; Appearance choices apply when you click **Save Settings**. Only the search boxes clear on refresh
 
 ## Features
 
@@ -35,8 +35,14 @@ This is an independent, unofficial project and is not affiliated with, endorsed 
 - Product popup styled like the cart popup. The product image sits on the left with its strain type badge. On the right are the tier tabs, the weight choices, and the price and stock row
 - Price and stock row: the price is the largest text in that area, with the **In Stock** or **Out of Stock** label and dot to its right. The label is green for in-stock items and red for out-of-stock items. On screens 420 px wide and narrower the price scales down a little so the stock label stays on the same line down to 360 px wide; on narrower screens the stock label wraps below the price
 - Tier tabs and weight choices: the tier tabs list only the tiers that are available for the product under the current filters (for example, **In Stock Only** hides out-of-stock tiers and weights). Under them, two or more weights are buttons, a single weight shows as a plain label (for example 28G under Essential), and no weight label is shown when 28G Smalls is the active tier because the tab already gives the weight. Each choice updates the price, stock state, image, and price per gram at once
-- Description and Details: a **Description** label sits above the description, and a **Details** grid lists only the facts that are not shown elsewhere: total cannabinoids from the COA and price per gram. Strain type, tier, weight, and stock state each appear once, on the image badge, the active tier tab, the weight choices, and the stock label beside the price
-- Cannabinoid Profile: a **Cannabinoid Profile** label sits above the chart panel, in line with the Description and Details labels. The panel shows the values read from the linked COA PDF: the tested cannabinoids as a ranked bar chart (highest at the top), all 11 tested cannabinoids (CBC, CBD, CBDA, CBDV, CBG, CBGA, CBN, Δ8-THC, Δ9-THC, THCA, THCV) with values reported as ND (not detected) at the bottom as 0%, and the lab name, detected count, and batch number at the top (for example `Badger Labs · 3/11 detected · Batch DEC1526A-POT`). The **View actual COA PDF** link sits on the right of the label row and opens the PDF in Google's PDF viewer (`docs.google.com/viewer`)
+- Flower popup tabs: the right side of the flower popup has a tab bar with **Description**, **COA**, **Price History**, **Stock History**, and **Ntfy Settings**. The popup opens on the last tab you used. Click a tab, or use the Left and Right arrow keys, **Home**, and **End** while a tab has focus, to switch tabs
+- Description tab: the description text sits above a **Details** heading and a **Details** grid that lists only the facts that are not shown elsewhere: total cannabinoids from the COA and price per gram. Strain type, tier, weight, and stock state each appear once, on the image badge, the active tier tab, the weight choices, and the stock label beside the price
+- COA tab: the **Cannabinoid Profile** panel shows the values read from the linked COA PDF: the tested cannabinoids as a ranked bar chart (highest at the top), all 11 tested cannabinoids (CBC, CBD, CBDA, CBDV, CBG, CBGA, CBN, Δ8-THC, Δ9-THC, THCA, THCV) with values reported as ND (not detected) at the bottom as 0%, and the lab name, detected count, and batch number at the top (for example `Badger Labs · 3/11 detected · Batch DEC1526A-POT`). The **View actual COA PDF** link sits on the right of the heading and opens the PDF in Google's PDF viewer (`docs.google.com/viewer`). A product with no COA link shows **No COA is linked for this product.**
+- Price History tab: the **30D**, **90D**, and **1Y** range buttons (90D by default) and the time of the last hourly check sit above a smooth price line chart for the selected tier and weight. The chart has a soft fill under the line, a dashed target line when a target is set, and a hover guide with the date and price. Below the chart are three cards: **Low**, **High**, and **Last** (with the date of each extreme and **Latest** for the last price), then a target row that shows the target or offers a link to **Ntfy Settings**. If no history file exists yet, the panel says so; if the file cannot be loaded, it shows **Price history is unavailable right now.** with a **Try again** button
+- Stock History tab: the same range buttons (shared with the Price History tab) sit above a smooth stock chart with a line at 100% when the size is in stock and 0% when it is out of stock, red bands for out-of-stock periods, and a dot for each stock change. Hover over the chart to see the date and stock state. Below the chart are three cards: **Now** (current state and the date it started), **Out of stock** (share of tracked time out of stock), and **Stock changes** (count in the range), then a legend and a **Recent stock activity** list of up to four changes
+- Ntfy Settings tab: **Target price** shows the selected size, its current price and stock state, and a status pill (**Off**, **Armed**, or **Alert sent**). Enter a price and click **Set Target** (**Update Target** after the first save) or **Clear**. **Alerts for this size** has a **Back-in-stock alert** switch and a **Price drop alert** switch. **Ntfy channels** shows whether App and Email notifications are set up, notes that alerts send while the page is open, and has an **Open Ntfy Settings** button that closes the popup and opens Settings on Notifications → Ntfy
+- Target price alerts: a target set in the Ntfy Settings tab stays in this browser only and never goes to GitHub. When app or email notifications are set up in Settings, an in-stock price at or below the target sends one alert through Ntfy while the flower page is open, and the status pill changes to **Alert sent**. Saving the same target again does not send the alert again. The alert arms again when the price rises above the target or when you set a new target. A note under the form tells you when notifications are not set up yet
+- Back-in-stock and price drop alerts: turn on **Back-in-stock alert** or **Price drop alert** for the selected size in the Ntfy Settings tab. Turning a switch on saves the current stock state and price as the starting point, so only later changes send an alert. A back-in-stock alert sends when an out-of-stock size returns; a price drop alert sends when the price goes below the last saved price. Each change sends one alert, and the switches stay in this browser only, never on GitHub
 - Footer: the **Add to Cart** button adds the selected variant to the local cart, with a note that checkout finishes on litfarms.com. For an out-of-stock item the button is disabled
 - Popup bars: on screens 821 px and wider, the top bar slides up out of view above the dark overlay when a popup opens and slides back down when it closes. The filter bar does the same on screens 941 px and wider, where it is pinned to the top. With the Left Sidebar and Right Sidebar filter bar locations, the side rail slides out of view instead. On narrower screens the bars are not pinned to the top, so they stay in place. The page behind an open popup does not scroll
 - Clicking a product thumbnail opens the same popup; clicking the image inside the popup opens the lightbox
@@ -92,7 +98,7 @@ This is an independent, unofficial project and is not affiliated with, endorsed 
 ### Notification System
 - Real-time product monitoring
 - Customizable update frequency
-- Smart notification filtering:
+- Ntfy-only smart filtering (Flower Filters and Specific Products affect Ntfy app and email alerts only, never the in-browser panel):
   - Multi-select tier filtering (Essential, Preferred, Supreme, 28G Smalls). A 28G Smalls variant matches both the 28G Smalls tier and its base tier
   - Multi-select weight filtering (28G, 28G Smalls, 3.5G)
   - Specific product tracking
@@ -101,43 +107,41 @@ This is an independent, unofficial project and is not affiliated with, endorsed 
   - Stock changes (including price updates)
   - Product removals
   - New variant additions
-- Detailed notifications including:
-  - Price changes
-  - Stock status changes
-  - New variant introductions
-  - Product removals
-- Multiple notification methods:
-  - Mobile app notifications via Ntfy
-  - Email notifications
-  - In-browser notifications in a panel at the bottom-left corner of both pages
+- Separate Ntfy alert types, each with its own New Products, Stock & Price Changes, and Removed Products switches: **Ntfy App** and **Ntfy Email**
+- In-browser alerts: a panel at the bottom-left corner of both pages, with its own New Products, Stock & Price Changes, and Removed Products switches and a **Clean Read Mode** override
+- Ntfy channels turn on dynamically from setup, with no separate method switches: adding an Ntfy topic turns **Ntfy App** alerts on, and adding an email address turns **Ntfy Email** alerts on. Remove the topic or address to turn that channel off. Each channel has its own **Send Test** button
 - In-browser notification panel:
-  - Turn **In-Browser Notifications** on or off in **Settings → Notifications → Notification Methods**. It is on by default, and turning it off also clears any visible notifications
-  - On page load, when the saved cache is more than 60 seconds old, fresh data is compared with the cache and the panel lists what changed since your last visit: new products, new variants, stock changes, and price changes
+  - Turn **In-Browser Notifications** on or off in **Settings → Notifications → In-Browser**. It is on by default, and turning it off also clears any visible notifications
+  - **Clean Read Mode** is on by default. It overrides the in-browser New Products, Stock & Price Changes, and Removed Products switches and shows every change (in-browser alerts always include new products, stock and price changes, and removals while it is on). Turn Clean Read Mode off to use the three event switches instead
+  - On page load, when the saved cache is more than 60 seconds old, fresh data is compared with the cache and the panel lists what changed since your last visit
   - When the refresh timer reaches 0:00, the panel shows what the check found, or **No changes** when nothing changed, or **Check failed** when LitFarms cannot be reached
-  - Flower changes show the tier and weight of each variant; merchandise changes show the option name (for example a color or size)
-  - The panel follows the same Notification Events switches as app and email notifications, and flower changes also follow the Flower Filters and Specific Products settings. Merchandise has no tier or weight filters. Removed products are not shown in the panel
+  - Summary line: `2 added · 3 changed · 1 removed` (only the parts that changed are listed)
+  - Clean Read Mode shows **Added**, **Changed**, and **Removed** sections. Each changed size has a short tag (**New size**, **New option**, **Back in stock**, **Sold out**, **Price drop**, or **Price up**) and one plain sentence, for example: "Back in stock: 28G is back in stock. Price is $99.99." or "Price drop: 28G went from $119.99 → $99.99 Save $20.00." Flower changes use the tier and weight; merchandise changes use the option name (for example a color or size)
+  - With Clean Read Mode off, the panel shows **New products** with each size and price, **Stock & price changes** grouped as New sizes/New options, Back in stock, Out of stock, and Price changes, and **Removed products**. Every change is listed in full; nothing is shortened with a "+N more" line
+  - The panel shows the full list from the top down: its top and bottom edges never cut off a notice, and a tall notice keeps its header in view at the top of the panel. Expanding a folded notice scrolls it into view
   - Notifications stay until you close them with the X button. When a new notification arrives, older product updates fold into a short header; click the header or its arrow to open the update again. A visible **No changes** or **Check failed** notice is removed when the next notification arrives. The open stack is kept in the tab, so it stays visible after a reload or a switch between Flower and Merchandise until each notice is closed with X
   - On phones and small tablets (940 px and narrower), the panel is a small menu. A round bell button in the bottom-left corner holds the notice count and opens the menu above it with the same pop-up animation as the cart. When a new notice arrives while the menu is closed, the bell bumps, the count pops, and a ring pulses out. Tap outside the menu, press Escape, or tap the bell again to close it. On wide screens the panel stays in the bottom-left corner as before
-- Granular notification settings:
-  - Select specific products to monitor
-  - Filter by product tiers
-  - Filter by product weights
-  - Choose notification types (new/stock/removed)
+- Target price alerts (flower only, browser only): a target set in the **Ntfy Settings** tab of a flower popup is saved in this browser's local storage (`litFarmsPriceTargetsV1`), never on GitHub. When fresh flower data shows an in-stock size at or below its target, the page sends one alert through your Ntfy app or email settings and shows a toast. The alert arms again when the price rises above the target or when you set a new target. Alerts run only while the flower page is open
+- Per-size alerts (flower only, browser only): the **Back-in-stock alert** and **Price drop alert** switches in the **Ntfy Settings** tab are saved in this browser's local storage (`litFarmsNtfyWatchesV1`), never on GitHub. Turning a switch on saves the current stock state and price for that size, so only later changes alert. The page checks for changes with fresh flower data while the flower page is open and sends one alert through your Ntfy app or email settings for each change
+- Granular Ntfy notification settings (Settings → Notifications → Ntfy):
+  - **Ntfy App** and **Ntfy Email** tabs: topic (with **Generate**), email address, **Advanced server** (self-hosted Ntfy server), status line, test button, and the three event switches
+  - **Flower Filters** tab: select specific products to monitor, filter by product tiers, and filter by product weights; these apply only to Ntfy alerts
+  - **Specific Products** tab: search and check exact products to track for Ntfy alerts
 
 ### Interface and Settings
-- **Settings tabs**: General, Appearance, Notifications, and Help. Changes save as you go on every tab, and the **Save Settings** button saves and closes the panel
+- **Settings tabs**: General, Appearance, Notifications, and Help. Other settings save as you go. Appearance choices stay in a draft until you click **Save Settings**, which applies them and closes the panel. Closing Settings without saving keeps the current page colors and layout
+- **Settings window**: a larger panel (up to 960 px wide and 820 px tall), with two columns on the Appearance tab: the live preview stays pinned in view on the left while the appearance controls scroll on the right
 - **General** tab: **Update Frequency** (1 to 240 minutes), **Force Refresh Products**, **Performance Mode**, and **Reset All Settings** (click twice to confirm; the cart and saved product data stay)
-- **Appearance** tab: a live preview of the page plus all appearance controls
+- **Appearance** tab: a live preview of the page plus all appearance controls. The preview mimics the selected Filter Bar Location, Theme, and Colors (top bar and filter bar, left or right sidebar, cards, tier header, and cart) using the draft choices only, so the page itself does not change until **Save Settings**
   - **Colors**: 20 color presets as a swatch grid with Dark, White, and Light groups and a check mark on the current color. Colors changes only the colors. Dark colors: Classic Red (default), Classic Blue, Classic Green, Classic Violet, Deep Navy, Ultraviolet, Amber Glow, Rose Noir, Ocean Deep, Sunset, and Black Gold. White colors: White · Red, White · Blue, White · Green, and White · Violet. Light colors: Frost, Warm Sand, Cool Mint, Soft Blush, and Mono White. The dark colors use tinted dark surfaces with a matching accent. The white and light colors turn the page, cards, filters, popups, settings, cart, and notifications light; the tiled top bar, footer, and tier headers stay dark. The tier group accent line on the left always keeps its tier color in every preset. The preset list and the swatch colors live in `appearance.js`
   - **Theme**: Classic (default), Modern, Flat, and Neon as description cards. Theme changes the overall look, not the colors, so it works with every Colors preset. Classic keeps the current design. Modern uses clean sans titles, rounded cards, and pill controls. Flat uses a solid dark top bar and footer, tier-colored tier headers with the tiled LIT monogram, square corners, and no shadows. Neon adds a stronger accent glow. Settings from before this option keep the style of their old preset (for example, Flat White starts as Mono White with the Flat theme)
   - **Filter Bar Location**: Classic (default top bar and filter bar), Left Sidebar (filters in a fixed left column under the top bar), and Right Sidebar (brand, navigation, countdown, settings, cart button, and filters in a fixed right column), shown as small layout diagrams. The sidebar locations apply from 941 px and wider and switch to the Classic location on phones and small tablets. Every Colors preset and every Theme works with every filter bar location
-  - **Reset appearance to defaults** sets Colors to Classic Red, Theme to Classic, and Filter Bar Location to Classic
-- **Notifications** tab: one place for all alert settings
-  - **Notification Methods**: In-Browser, App (Ntfy), and Email switches
-  - **App & Email Setup**: a fold-out section that opens when App or Email notifications are turned on. It holds the Ntfy topic with **Generate**, email address, an **Advanced server** fold-out for a self-hosted Ntfy server, **Test Notifications**, and a **Setup Guide** button that opens the Help tab
-  - **Notification Events**: New Products, Stock & Price Changes, and Removed Products. Removed products go to app and email only
-  - **Flower Filters**: Tiers and Weights as checkable chips with a check mark when selected and a one-line summary of the current choice (for example, "Alerts cover: Preferred, Supreme."). The chips use theme colors, so the selected state stays clear and readable in every Colors preset and Theme. These filters pick which flower can trigger alerts and do not change the products shown on the page
-  - **Specific Products**: search and check exact products. When at least one is checked, alerts cover only those products and ignore the tier and weight filters
+- **Notifications** tab: one place for all alert settings. A two-part switcher at the top selects **In-Browser** or **Ntfy**, and each option shows an **On** or **Off** state pill
+  - **In-Browser** panel: **Show In-Browser Notifications** switch and **Clean Read Mode** switch (on by default). While Clean Read Mode is on, the **Notification Events** switches below it (New Products, Stock & Price Changes, Removed Products) are dimmed and disabled because Clean Read Mode overrides them
+  - **Ntfy** panel: a note that Ntfy alerts go to the phone app or email and that the filters and product picks apply only to Ntfy alerts. Four tabs: **Ntfy App**, **Ntfy Email**, **Flower Filters**, and **Specific Products**
+  - **Ntfy App** and **Ntfy Email** tabs: status line (on or off, based on setup), Ntfy topic with **Generate** or email address, **Advanced server** fold-out for a self-hosted Ntfy server, event switches (New Products, Stock & Price Changes, Removed Products), **Send Test**, and a **Setup Guide** button that opens the Help tab. There are no method switches: a topic turns App alerts on and an email turns Email alerts on
+  - **Flower Filters** tab: Tiers and Weights as checkable chips with a check mark when selected and a one-line summary of the current choice (for example, "Alerts cover: Preferred, Supreme."). The chips use theme colors, so the selected state stays clear and readable in every Colors preset and Theme. These filters pick which flower can trigger Ntfy alerts and do not change the products shown on the page or the in-browser panel
+  - **Specific Products** tab: search and check exact products. When at least one is checked, Ntfy alerts cover only those products and ignore the tier and weight filters. In-browser notifications are not affected
 - **Help** tab: fold-out guides for **How alerts work**, **Ntfy app and email setup**, **In-browser notifications**, **Filters and specific products**, **Troubleshooting**, and **Data and privacy**, with links to the Ntfy apps and the app version
 - Subtle UI motion: card spotlight that follows the mouse, tinted card hover borders, a moving light line on the header, light sweep and lift on primary buttons, small lifts on tabs and chips, icon moves, drifting tile backgrounds, the tier panel slide, and the top bar and filter bar slide when a popup opens or closes
 - Bouncy brand animation: only the **Lit Farms** words in the logo move. They spring in a short wave when you hover over the logo (Lit lifts, Farms dips) and spring back when the pointer leaves. The **Product Tracker** tag stays still, and its two words are the same white. Farms keeps its red accent through the animation. The bounce is off under reduced-motion and Performance Mode
@@ -151,13 +155,13 @@ This is an independent, unofficial project and is not affiliated with, endorsed 
 1. Serve this folder with any static file server, for example `python3 -m http.server 3000`
 2. Open `http://localhost:3000/index.html` for the flower page or `http://localhost:3000/merch.html` for the merchandise page. An internet connection is needed to load products, images, and COA PDFs from LitFarms
 3. Use the filters at the top to find specific products
-4. Click on a product image to open its popup and view the **Description**, the **Details** grid, the **Cannabinoid Profile** chart, and the COA PDF link
+4. Click on a product image to open its popup and view the **Price History** chart, the **Description**, the **Details** grid, the **Cannabinoid Profile** chart, and the COA PDF link. On flower products, enter a target price under the chart to get an alert when that size drops to your price
 5. Use the "Add to Cart" button on in-stock items to add them to your cart; checkout finishes on litfarms.com
 
 ### GitHub Pages
 This folder is ready to publish as a GitHub Pages site. All links and asset paths are relative, so the pages and local assets load from the `/litfarms-tracker/` subfolder. The empty `.nojekyll` file stops GitHub Pages from running Jekyll on the files.
 
-When you change `style.css`, `app.js`, `appearance.js`, `coa.js`, or `assets/litfarms-monogram-tile.png`, also change the `?v=3.8.0` version text on the links and scripts in `index.html` and `merch.html`, and on the tile URL in `style.css`. GitHub Pages caches files for 10 minutes, and the new version text makes browsers load the new files at once.
+When you change `style.css`, `app.js`, `appearance.js`, `coa.js`, or `assets/litfarms-monogram-tile.png`, also change the `?v=3.11.0` version text on the links and scripts in `index.html` and `merch.html`, and on the tile URL in `style.css`. GitHub Pages caches files for 10 minutes, and the new version text makes browsers load the new files at once.
 
 To publish from a fork or a copy of this repository:
 1. Open the repository on GitHub and go to **Settings → Pages**
@@ -165,38 +169,44 @@ To publish from a fork or a copy of this repository:
 3. Select branch **main** and folder **/ (root)**, then click **Save**
 4. After the first build finishes, open `https://<user>.github.io/<repository>/`. For this repository the address is `https://syntaxshrapnel.github.io/litfarms-tracker/`
 
+### Price History and Hourly Check
+- The **Flower price history** workflow (`.github/workflows/price-history.yml`) runs `scripts/price-history.mjs` once an hour at :17 UTC. It also runs when a push to `main` changes the workflow or the script, and when you start it by hand (**Actions → Flower price history → Run workflow**). GitHub Actions is free for public repositories
+- Each run reads the public LitFarms product list and keeps only THC Compliant flower. It saves the result as `price-history.json` on the `price-data` branch, not on `main`, so GitHub Pages does not rebuild. The job uses the workflow's `GITHUB_TOKEN` (`permissions: contents: write`) and needs no repository secrets
+- The `price-data` branch and file appear after the first run. When this workflow reaches `main` by a push or merge, that push starts the first run. You can also open **Actions → Flower price history** and click **Run workflow** to start it at once. GitHub can pause a schedule after 60 days without repository activity; **Run workflow** starts it again
+- The popup reads the file from `https://raw.githubusercontent.com/<owner>/<repository>/price-data/price-history.json` and keeps it in memory for 30 minutes. On GitHub Pages project sites (`<owner>.github.io/<repository>/`), `<owner>` and `<repository>` come from the page address, so a fork reads its own `price-data` branch; for a fork, turn on Actions in the fork so the workflow can create that branch. On custom domains and local copies, the popup reads the `SyntaxShrapnel/litfarms-tracker` branch
+- The file keeps one price point per day plus one point for each price change, and one stock event each time the stock state changes. Each line gets at most one point per hour: if the job runs again in the same hour, it updates that hour's point instead of adding another. Runs with no changes skip the commit, and a run whose clock is behind the newest saved point changes nothing. Points older than 365 days are removed, with one older anchor point kept so the chart starts at the right price. A full year of history for the current product list is about 1.4 MB
+- The file holds public product prices and stock states only. Price targets, per-size alert switches, Ntfy topics, email addresses, and other browser data never go to GitHub. The popup accepts only known product handles and line keys and checks every value before it draws the chart
+- To try the script on your computer, run `node scripts/price-history.mjs --output price-history.json`. Optional flags: `--history <file>` to continue from an old file, `--source <url or file>` to change the product list source, and `--now <ISO date>` to set the run time
+
 ### Setting Up Notifications
 
-In-browser notifications work with no setup on both pages. The steps below set up app and email notifications.
+In-browser notifications work with no setup on both pages. Ntfy app and email alerts turn on by setup: there are no separate method switches to enable.
 
 #### Mobile App Notifications
 1. Download the Ntfy app:
    - [iOS App Store](https://apps.apple.com/us/app/ntfy/id1625396347)
    - [Google Play Store](https://play.google.com/store/apps/details?id=io.heckel.ntfy)
 2. Click the settings gear icon in the top bar of either page
-3. Enable "App Notifications (Ntfy)"
-4. Generate a unique topic name or enter your own
+3. Open **Notifications → Ntfy → Ntfy App**. The status line shows that App alerts are off until a topic is set
+4. Click **Generate** to make a unique topic name, or enter your own. App alerts turn on as soon as a topic is present
 5. In the Ntfy app:
    - Tap "Add subscription"
    - Enter your topic name exactly as shown in the settings
    - Save the subscription
-6. Use "Test Notifications" in the settings to check the setup
+6. Click **Send Test** in the Ntfy App tab to check the setup
 
 #### Email Notifications
 1. Click the settings gear icon in the top bar of either page
-2. Enable "Email Notifications"
-3. Enter your email address
-4. Use "Test Notifications" to check the setup
+2. Open **Notifications → Ntfy → Ntfy Email**. The status line shows that Email alerts are off until an email address is set
+3. Enter your email address. Email alerts turn on as soon as an address is present
+4. Click **Send Test** to check the setup
 
 ### Customizing Notifications
 1. Open settings (gear icon) and select the **Notifications** tab
-2. Select desired tiers (All Tiers, Essential, Preferred, Supreme, or 28G Smalls)
-3. Select desired weights (All Weights, 28G, 28G Smalls, or 3.5G)
-4. Choose notification types:
-   - New Products
-   - Stock & Price Changes
-   - Removed Products (app and email notifications only; the in-browser panel never lists removed products)
-5. Optionally select specific products to track:
+2. For **In-Browser** alerts, open the **In-Browser** panel. **Clean Read Mode** is on by default and overrides the event switches with plain **Added**, **Changed**, and **Removed** sections. Turn Clean Read Mode off to pick **New Products**, **Stock & Price Changes**, and **Removed Products** yourself
+3. For **Ntfy** alerts, open the **Ntfy** panel and choose **Ntfy App** or **Ntfy Email**. Each channel has its own **New Products**, **Stock & Price Changes**, and **Removed Products** switches
+4. In the **Flower Filters** tab, select desired tiers (All Tiers, Essential, Preferred, Supreme, or 28G Smalls) and weights (All Weights, 28G, 28G Smalls, or 3.5G). These filters and the product picks below apply only to Ntfy alerts
+5. In the **Specific Products** tab, optionally select specific products to track:
    - Use the search box to find products
    - Check/uncheck products to monitor
    - Use "Deselect All" to clear selections
@@ -211,9 +221,10 @@ In-browser notifications work with no setup on both pages. The steps below set u
 - No build step or framework
 - Fonts: Barlow Condensed and Inter from Google Fonts
 - Products and merchandise data come from Shopify public product JSON endpoints (`litfarms.com/products.json` and `litfarms.com/collections/lit-merchandise/products.json`). Each page checks its own list at the update frequency. A successful fetch stores its time with the cached data and schedules the next check from that moment, so cache times and the countdown stay in step
+- Price history: `scripts/price-history.mjs` (Node, no dependencies) runs in the hourly GitHub Actions workflow and writes `price-history.json` to the `price-data` branch. The format is `{v: 1, start, updated, products: {handle: {"Tier|weight": {p: [[hour, priceCents], ...], s: [[hour, 1|0], ...]}}}}`, where `hour` counts hours from `start`. The script keeps the same tier and weight rules as the page, adds at most one price point per hour, removes points older than 365 days (with one older anchor point kept), and writes the same bytes when nothing changed. The popup validates the file (known handles and line keys, integer values, size and count caps) and caches it in memory for 30 minutes
 - `coa.js` fetches the linked COA PDF when a product popup opens, extracts the tested cannabinoid values and the lab name in the browser (from the PDF letterhead, legal text, or form fields), and caches the parsed result in local storage. COA links are opened through `https://docs.google.com/viewer?url=<encoded PDF URL>&embedded=true`
 - Tile artwork: `assets/litfarms-monogram-tile.png` (747×750, transparent) is a seamless 3×3 lattice of quatrefoil cells with the L, I, and T monograms. It is used for the top bar (header), the Group Tiers headers, and the footer background, shown at 300×300 px. The drift layer overhangs the element by 320 px and shifts by exactly one tile width and height per loop, so the pattern tiles without seams and the loop restart is invisible. The loop takes 38 seconds on the top bar, 30 seconds on the Group Tiers headers, and 46 seconds on the footer
-- Group Tiers and 28G Smalls as a Tier are on by default. The flower filter state (including both choices), merchandise category and sort, settings, the shared next-check time, and open or closed Group Tiers panels are stored in local storage (`litFarmsSettingsV2`, `litFarmsFilterStateV2`, `litFarmsMerchFiltersV1`, `litFarmsNextCheckAt`, `litFarmsCollapsedTiersV1`, `virtualCart`) along with cached product and COA data. The search boxes (flower, merchandise, and the product list search inside Settings → Notifications) are not stored. The visible in-browser notification stack is stored in session storage (`litFarmsBrowserNotificationsV1`), so it stays visible across reloads and page switches in the same tab until each notice is closed with X
+- Group Tiers and 28G Smalls as a Tier are on by default. The flower filter state (including both choices), merchandise category and sort, settings, the shared next-check time, and open or closed Group Tiers panels are stored in local storage (`litFarmsSettingsV2`, `litFarmsFilterStateV2`, `litFarmsMerchFiltersV1`, `litFarmsNextCheckAt`, `litFarmsCollapsedTiersV1`, `virtualCart`, `litFarmsPriceTargetsV1`) along with cached product and COA data. `litFarmsPriceTargetsV1` holds the flower price targets, each with its handle, tier, weight, target in cents, and whether the alert is armed. The search boxes (flower, merchandise, and the product list search inside Settings → Notifications → Ntfy → Specific Products) are not stored. The visible in-browser notification stack is stored in session storage (`litFarmsBrowserNotificationsV1`), so it stays visible across reloads and page switches in the same tab until each notice is closed with X
 - Custom dropdowns replace the native select popups: the open menu is placed before the active option is highlighted, so opening a dropdown never scrolls the page. Left and Right arrow keys change the value of single-choice dropdowns, even while they are closed
 - Real-time product monitoring with a configurable check interval (1 to 240 minutes)
 - Virtual cart system with checkout at `https://litfarms.com/cart/<variantId>:<quantity>,...`
@@ -232,6 +243,7 @@ The application is compatible with all modern browsers:
 
 - No user data is collected
 - All settings, filters, cart items, and cached data are stored locally in your browser
+- Price targets and per-size alert switches stay in your browser too. The `price-data` branch on GitHub holds only public LitFarms flower prices and stock states; it has no Ntfy topic, email address, target, alert switch, or other browser data
 - Notifications are sent through encrypted channels
 - Email addresses are only used for notifications
 - This is an independent, unofficial project and is not affiliated with, endorsed by, or sponsored by LitFarms
@@ -248,6 +260,8 @@ The application is compatible with all modern browsers:
 ![Open strain type dropdown with Sativa and Hybrid selected and centered dropdown text](screenshots/flower-dropdown.png)
 
 ### Product Popup and COA
+> Note: The popup screenshots in this section were taken before the flower popup tab update. The flower popup now opens with Description, COA, Price History, Stock History, and Ntfy Settings tabs, and the Details grid sits in the Description tab.
+
 ![Banana Cream Pie popup with the 28G Smalls tier tab, price and In Stock row, Description label, Details grid with total cannabinoids and price per gram, View on LitFarms header link, Cannabinoid Profile label above the chart panel, COA PDF link, and centered image](screenshots/flower-details.png)
 
 ![Popup scrolled down with the product image still centered on the left](screenshots/flower-popup-mid.png)
@@ -257,6 +271,8 @@ The application is compatible with all modern browsers:
 ![Footer at the end of the page with the tiled monogram background, Back to top button, and the independence disclaimer](screenshots/flower-footer.png)
 
 ### Mobile
+> Note: The flower popup screenshot here was taken before the flower popup tab update.
+
 ![Default flower page on mobile with the tiled top bar, stacked filter bar, 28G Smalls first, and the round cart button](screenshots/flower-mobile.png)
 
 ![Mobile filter bar with the strain type dropdown open](screenshots/flower-mobile-filters.png)
@@ -275,6 +291,8 @@ The application is compatible with all modern browsers:
 ![Merchandise page on mobile](screenshots/merch-mobile.png)
 
 ### Settings
+> Note: The Settings screenshots below were taken before the larger two-column Appearance preview and the Notifications tab rework.
+
 ![Settings modal on the Appearance tab with the live preview and the Colors swatches](screenshots/settings-desktop.png)
 
 ![Appearance tab scrolled down to the Light colors, Theme cards, and Filter Bar Location cards](screenshots/settings-appearance.png)

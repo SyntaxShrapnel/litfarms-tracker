@@ -1,0 +1,89 @@
+name: Flower price history
+
+# Records flower price and stock changes once an hour and saves them to the
+# price-data branch as price-history.json. The site reads that file when a
+# product popup opens. This job only reads the public LitFarms product list.
+# It has no browser data, no price targets, and no Ntfy settings.
+
+on:
+  schedule:
+    # Hourly at :17 (UTC) to stay away from the busy top of the hour.
+    - cron: '17 * * * *'
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/price-history.yml'
+      - 'scripts/price-history.mjs'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: flower-price-history
+  cancel-in-progress: false
+
+jobs:
+  record:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the tracker
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: true
+
+      - name: Fetch the current history file
+        run: |
+          set -euo pipefail
+          # The + is needed: in a shallow clone, git cannot prove the new tip is a
+          # fast-forward of the old shallow tip, so a plain fetch would reject it.
+          if git ls-remote --exit-code --heads origin price-data >/dev/null 2>&1; then
+            git fetch --depth=1 origin +refs/heads/price-data:refs/remotes/origin/price-data
+            if git cat-file -e refs/remotes/origin/price-data:price-history.json 2>/dev/null; then
+              git show refs/remotes/origin/price-data:price-history.json > "$RUNNER_TEMP/history-before.json"
+            fi
+          fi
+
+      - name: Record price and stock changes
+        id: update
+        run: |
+          set -euo pipefail
+          args=(--output "$RUNNER_TEMP/history-after.json")
+          if [ -s "$RUNNER_TEMP/history-before.json" ]; then
+            args+=(--history "$RUNNER_TEMP/history-before.json")
+          fi
+          node scripts/price-history.mjs "${args[@]}"
+          if [ -s "$RUNNER_TEMP/history-before.json" ] && cmp -s "$RUNNER_TEMP/history-before.json" "$RUNNER_TEMP/history-after.json"; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Save the history to the price-data branch
+        if: steps.update.outputs.changed == 'true'
+        env:
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: |
+          set -euo pipefail
+          blob=$(git hash-object -w "$RUNNER_TEMP/history-after.json")
+          export GIT_INDEX_FILE="$RUNNER_TEMP/price-history.index"
+          rm -f "$GIT_INDEX_FILE"
+          if git rev-parse --verify --quiet refs/remotes/origin/price-data >/dev/null; then
+            parent=$(git rev-parse refs/remotes/origin/price-data)
+            git read-tree "$parent"
+            git update-index --add --cacheinfo "100644,$blob,price-history.json"
+            tree=$(git write-tree)
+            commit=$(git commit-tree "$tree" -p "$parent" -m "Update flower price and stock history")
+          else
+            git read-tree --empty
+            git update-index --add --cacheinfo "100644,$blob,price-history.json"
+            tree=$(git write-tree)
+            commit=$(git commit-tree "$tree" -m "Start flower price and stock history")
+          fi
+          git push origin "$commit:refs/heads/price-data"

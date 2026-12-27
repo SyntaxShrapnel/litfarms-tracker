@@ -595,12 +595,17 @@
     checkInterval: 5,
     notificationTiers: ['all'],
     notificationWeights: ['all'],
-    notifyNew: true,
-    notifyStock: true,
-    notifyRemoved: true,
+    appNotifyNew: true,
+    appNotifyStock: true,
+    appNotifyRemoved: true,
+    emailNotifyNew: true,
+    emailNotifyStock: true,
+    emailNotifyRemoved: true,
+    browserNotifyNew: true,
+    browserNotifyStock: true,
+    browserNotifyRemoved: true,
+    browserCleanRead: true,
     specificProducts: [],
-    ntfyAppEnabled: false,
-    ntfyEmailEnabled: false,
     ntfyTopic: '',
     ntfyServer: 'https://ntfy.sh',
     ntfyEmail: '',
@@ -741,6 +746,8 @@
     }
 
     const merged = { ...DEFAULT_SETTINGS, ...(parsed || {}) };
+    const legacySettingKeys = ['notifyNew', 'notifyStock', 'notifyRemoved', 'ntfyAppEnabled', 'ntfyEmailEnabled'];
+    const needsSettingsRewrite = !!parsed && legacySettingKeys.some(key => Object.prototype.hasOwnProperty.call(parsed, key));
 
     merged.checkInterval = Math.min(240, Math.max(1, parseInt(merged.checkInterval, 10) || DEFAULT_SETTINGS.checkInterval));
 
@@ -764,11 +771,29 @@
       ? merged.specificProducts.filter(value => typeof value === 'string')
       : [];
 
-    merged.notifyNew = merged.notifyNew !== false;
-    merged.notifyStock = merged.notifyStock !== false;
-    merged.notifyRemoved = merged.notifyRemoved !== false;
-    merged.ntfyAppEnabled = !!merged.ntfyAppEnabled;
-    merged.ntfyEmailEnabled = !!merged.ntfyEmailEnabled;
+    // Older versions saved one shared set of event switches (notifyNew/notifyStock/notifyRemoved).
+    // Each alert type now has its own switches; start them from the old choices when new keys are missing.
+    const legacyNotify = key => (parsed && parsed[key] !== undefined ? parsed[key] !== false : true);
+    const pickEvent = (key, legacyKey) => {
+      if (parsed && typeof parsed[key] === 'boolean') return parsed[key];
+      return legacyNotify(legacyKey);
+    };
+    merged.appNotifyNew = pickEvent('appNotifyNew', 'notifyNew');
+    merged.appNotifyStock = pickEvent('appNotifyStock', 'notifyStock');
+    merged.appNotifyRemoved = pickEvent('appNotifyRemoved', 'notifyRemoved');
+    merged.emailNotifyNew = pickEvent('emailNotifyNew', 'notifyNew');
+    merged.emailNotifyStock = pickEvent('emailNotifyStock', 'notifyStock');
+    merged.emailNotifyRemoved = pickEvent('emailNotifyRemoved', 'notifyRemoved');
+    merged.browserNotifyNew = pickEvent('browserNotifyNew', 'notifyNew');
+    merged.browserNotifyStock = pickEvent('browserNotifyStock', 'notifyStock');
+    merged.browserNotifyRemoved = pickEvent('browserNotifyRemoved', 'notifyRemoved');
+    merged.browserCleanRead = merged.browserCleanRead !== false;
+    delete merged.notifyNew;
+    delete merged.notifyStock;
+    delete merged.notifyRemoved;
+    // A Ntfy channel turns on when its field is set, so the old method switches are not kept.
+    delete merged.ntfyAppEnabled;
+    delete merged.ntfyEmailEnabled;
     merged.ntfyTopic = String(merged.ntfyTopic || '');
     merged.ntfyEmail = String(merged.ntfyEmail || '');
     merged.ntfyServer = String(merged.ntfyServer || DEFAULT_SETTINGS.ntfyServer);
@@ -789,6 +814,8 @@
     applyLayout(currentSettings.layout);
     applyPerformanceMode();
     if (!currentSettings.browserNotificationsEnabled) clearBrowserNotifications();
+    // Store the migrated shape once so the old shared event keys and method switches are gone.
+    if (needsSettingsRewrite) saveSettingsToStorage();
   }
 
   function saveSettingsToStorage() {
@@ -844,6 +871,8 @@
   let modalReturnHandle = '';
   let lightboxReturnFocus = null;
   let activeProductPopup = null;
+  let activePriceHistoryResizeCleanup = null;
+  let productDetailsTab = 'description';
 
   function focusFirstIn(container, preferredSelector = '.close-modal') {
     if (!container) return;
@@ -907,7 +936,13 @@
     if (!modal) return;
     closeCustomSelect();
     const wasOpen = modal.classList.contains('open');
-    if (modal.id === 'product-modal') activeProductPopup = null;
+    if (modal.id === 'product-modal') {
+      activeProductPopup = null;
+      if (activePriceHistoryResizeCleanup) {
+        activePriceHistoryResizeCleanup();
+        activePriceHistoryResizeCleanup = null;
+      }
+    }
     modal.classList.remove('open');
     if (!document.querySelector('.modal-overlay.open, .lightbox.open')) {
       document.documentElement.classList.remove('modal-open');
@@ -1649,6 +1684,7 @@
     if (!modal || !body || !footer) return null;
     const titleEl = $('#product-modal-title');
     if (titleEl) titleEl.textContent = title;
+    body.classList.remove('has-product-tabs');
     body.innerHTML = bodyHtml;
     footer.innerHTML = buildProductModalFooterHtml();
     body.scrollTop = 0;
@@ -1770,6 +1806,1087 @@
     });
   }
 
+  /* ------------------------------------------------------------------------
+     Price history and target price alerts (Flower page)
+
+     The hourly GitHub job in .github/workflows/price-history.yml writes price and stock
+     history to price-history.json on the price-data branch. The popup reads that public
+     file and draws the chart. Target prices and Ntfy settings stay in this browser only.
+     ------------------------------------------------------------------------ */
+
+  const PRICE_HISTORY_BRANCH = 'price-data';
+  const PRICE_HISTORY_FILE = 'price-history.json';
+  const PRICE_HISTORY_REPO = { owner: 'SyntaxShrapnel', repo: 'litfarms-tracker' };
+  const PRICE_HISTORY_CACHE_MS = 30 * 60 * 1000;
+  const PRICE_HISTORY_TIMEOUT_MS = 20000;
+  const PRICE_HISTORY_MAX_TEXT = 20 * 1024 * 1024;
+  const PRICE_HISTORY_MAX_PRODUCTS = 5000;
+  const PRICE_HISTORY_MAX_LINES = 50000;
+  const PRICE_HISTORY_MAX_POINTS = 20000;
+  const PRICE_HISTORY_HOUR_MS = 60 * 60 * 1000;
+  const PRICE_HISTORY_DAY_MS = 24 * PRICE_HISTORY_HOUR_MS;
+  const PRICE_HISTORY_RANGES = [
+    { days: 30, label: '30D' },
+    { days: 90, label: '90D' },
+    { days: 365, label: '1Y' }
+  ];
+  const PRICE_HISTORY_DEFAULT_RANGE_DAYS = 90;
+  const PRICE_TARGETS_KEY = 'litFarmsPriceTargetsV1';
+  const NTFY_WATCHES_KEY = 'litFarmsNtfyWatchesV1';
+  const MAX_PRICE_TARGET_CENTS = 100000 * 100;
+  const PRODUCT_DETAIL_TABS = [
+    { id: 'description', label: 'Description' },
+    { id: 'coa', label: 'COA' },
+    { id: 'price', label: 'Price History' },
+    { id: 'stock', label: 'Stock History' },
+    { id: 'ntfy', label: 'Ntfy Settings' }
+  ];
+  const HANDLE_KEY_PATTERN = /^[a-z0-9][a-z0-9-]*$/i;
+  const HISTORY_LINE_KEY_PATTERN = new RegExp(
+    `^(${TIERS.map(tier => tier.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\|` +
+    `(${WEIGHTS.map(weight => weight.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})$`
+  );
+
+  // Forks on GitHub Pages resolve their own owner and repository from the page address.
+  function getPriceHistoryUrl() {
+    const host = String(window.location.hostname || '');
+    const pagesOwner = /^([a-z0-9-]+)\.github\.io$/i.exec(host);
+    const firstPath = String(window.location.pathname || '').split('/').filter(Boolean)[0] || '';
+    const owner = pagesOwner ? pagesOwner[1] : PRICE_HISTORY_REPO.owner;
+    let repo = PRICE_HISTORY_REPO.repo;
+    if (pagesOwner) repo = firstPath || `${pagesOwner[1]}.github.io`;
+    return `https://raw.githubusercontent.com/${owner}/${repo}/${PRICE_HISTORY_BRANCH}/${PRICE_HISTORY_FILE}`;
+  }
+
+  const priceHistoryStore = {
+    status: 'idle', // idle | loading | ready | empty | error
+    data: null,
+    fetchedAt: 0,
+    promise: null
+  };
+
+  function sanitizeHistoryPoints(list, isStock) {
+    if (!Array.isArray(list)) return [];
+    const points = [];
+    let lastHour = -1;
+    for (const point of list) {
+      if (points.length >= PRICE_HISTORY_MAX_POINTS) break;
+      if (!Array.isArray(point) || point.length < 2) continue;
+      const hour = Number(point[0]);
+      const value = Number(point[1]);
+      if (!Number.isInteger(hour) || hour < 0 || hour < lastHour) continue;
+      if (isStock) {
+        if (value !== 0 && value !== 1) continue;
+      } else if (!Number.isInteger(value) || value <= 0 || value > MAX_PRICE_TARGET_CENTS) {
+        continue;
+      }
+      points.push([hour, value]);
+      lastHour = hour;
+    }
+    return points;
+  }
+
+  // Keeps only numbers and known flower line keys from the history file, so the chart
+  // can treat everything in it as plain data.
+  function sanitizePriceHistory(raw) {
+    if (!raw || typeof raw !== 'object' || raw.v !== 1) return null;
+    const startMs = Date.parse(raw.start);
+    if (!Number.isFinite(startMs)) return null;
+    if (!raw.products || typeof raw.products !== 'object' || Array.isArray(raw.products)) return null;
+    const updatedMs = Date.parse(raw.updated);
+    const products = Object.create(null);
+    let productCount = 0;
+    let lineCount = 0;
+    Object.keys(raw.products).forEach(handle => {
+      if (productCount >= PRICE_HISTORY_MAX_PRODUCTS || lineCount >= PRICE_HISTORY_MAX_LINES) return;
+      if (!HANDLE_KEY_PATTERN.test(handle) || handle.length > 120) return;
+      const sourceLines = raw.products[handle];
+      if (!sourceLines || typeof sourceLines !== 'object' || Array.isArray(sourceLines)) return;
+      const lines = Object.create(null);
+      Object.keys(sourceLines).forEach(key => {
+        if (lineCount >= PRICE_HISTORY_MAX_LINES) return;
+        if (!HISTORY_LINE_KEY_PATTERN.test(key)) return;
+        const entry = sourceLines[key];
+        if (!entry || typeof entry !== 'object') return;
+        const points = sanitizeHistoryPoints(entry.p, false);
+        if (!points.length) return;
+        lines[key] = { p: points, s: sanitizeHistoryPoints(entry.s, true) };
+        lineCount += 1;
+      });
+      products[handle] = lines;
+      productCount += 1;
+    });
+    return {
+      startMs,
+      updatedMs: Number.isFinite(updatedMs) ? updatedMs : startMs,
+      products
+    };
+  }
+
+  function loadPriceHistory() {
+    if ((priceHistoryStore.status === 'ready' || priceHistoryStore.status === 'empty') &&
+        Date.now() - priceHistoryStore.fetchedAt < PRICE_HISTORY_CACHE_MS) {
+      return Promise.resolve(priceHistoryStore.data);
+    }
+    if (priceHistoryStore.promise) return priceHistoryStore.promise;
+    if (!priceHistoryStore.data) priceHistoryStore.status = 'loading';
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), PRICE_HISTORY_TIMEOUT_MS);
+    priceHistoryStore.promise = fetch(getPriceHistoryUrl(), {
+      headers: { Accept: 'application/json' },
+      signal: controller.signal
+    }).then(response => {
+      if (response.status === 404) return null;
+      if (!response.ok) throw new Error(`Price history request failed (${response.status})`);
+      return response.text();
+    }).then(text => {
+      if (text === null) {
+        priceHistoryStore.data = null;
+        priceHistoryStore.status = 'empty';
+        priceHistoryStore.fetchedAt = Date.now();
+        return null;
+      }
+      if (text.length > PRICE_HISTORY_MAX_TEXT) throw new Error('Price history file is too large');
+      const data = sanitizePriceHistory(JSON.parse(text));
+      if (!data) throw new Error('Price history file has an unknown format');
+      priceHistoryStore.data = data;
+      priceHistoryStore.status = 'ready';
+      priceHistoryStore.fetchedAt = Date.now();
+      return data;
+    }).catch(error => {
+      console.warn('Price history could not be loaded:', error);
+      if (priceHistoryStore.data) {
+        priceHistoryStore.status = 'ready';
+      } else {
+        priceHistoryStore.status = 'error';
+      }
+      return priceHistoryStore.data;
+    }).finally(() => {
+      clearTimeout(timer);
+      priceHistoryStore.promise = null;
+    });
+    return priceHistoryStore.promise;
+  }
+
+  /* ---- Target prices (saved in this browser only) ---- */
+
+  // History files always key 28G Smalls under the "28G Smalls" tier, also when the
+  // "28G Smalls as a Tier" view option is off and the popup shows it under its base tier.
+  function canonicalHistorySize(tier, weight) {
+    if (weight === '28g (Smalls)') return { tier: '28G Smalls', weight };
+    return { tier, weight };
+  }
+
+  function readPriceTargets() {
+    let raw;
+    try {
+      raw = JSON.parse(localStorage.getItem(PRICE_TARGETS_KEY) || '[]');
+    } catch {
+      return [];
+    }
+    if (!Array.isArray(raw)) return [];
+    const seen = new Set();
+    const targets = [];
+    raw.forEach(item => {
+      if (!item || typeof item !== 'object') return;
+      const handle = String(item.handle || '');
+      const rawTier = String(item.tier || '');
+      const weight = String(item.weight || '');
+      const target = Number(item.target);
+      if (!HANDLE_KEY_PATTERN.test(handle) || !TIERS.includes(rawTier) || !WEIGHTS.includes(weight)) return;
+      if (!Number.isInteger(target) || target <= 0 || target > MAX_PRICE_TARGET_CENTS) return;
+      const tier = canonicalHistorySize(rawTier, weight).tier;
+      const key = `${handle}|${tier}|${weight}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      targets.push({ handle, tier, weight, target, armed: item.armed !== false });
+    });
+    return targets;
+  }
+
+  function writePriceTargets(targets) {
+    try {
+      localStorage.setItem(PRICE_TARGETS_KEY, JSON.stringify(targets));
+      return true;
+    } catch (error) {
+      console.warn('Unable to save price targets:', error);
+      showToast('The target price could not be saved.');
+      return false;
+    }
+  }
+
+  function updatePriceTarget(handle, tier, weight, updater) {
+    const size = canonicalHistorySize(tier, weight);
+    const targets = readPriceTargets();
+    const index = targets.findIndex(item => item.handle === handle && item.tier === size.tier && item.weight === size.weight);
+    const next = updater(index >= 0 ? targets[index] : null);
+    let stored = null;
+    if (next) {
+      stored = { ...next, handle, tier: size.tier, weight: size.weight };
+      if (index >= 0) targets[index] = stored;
+      else targets.push(stored);
+    } else if (index >= 0) {
+      targets.splice(index, 1);
+    }
+    writePriceTargets(targets);
+    return stored;
+  }
+
+  // Flips armed to false in storage before a Ntfy send, so two checks cannot send the same alert.
+  function claimPriceTargetAlert(handle, tier, weight, targetCents) {
+    const targets = readPriceTargets();
+    const index = targets.findIndex(item => item.handle === handle && item.tier === tier && item.weight === weight);
+    if (index < 0) return false;
+    const current = targets[index];
+    if (!current.armed || current.target !== targetCents) return false;
+    targets[index] = { ...current, armed: false };
+    return writePriceTargets(targets);
+  }
+
+  // Puts the alert back after a failed send so the next check can try again.
+  function releasePriceTargetAlert(handle, tier, weight, targetCents) {
+    const targets = readPriceTargets();
+    const index = targets.findIndex(item => item.handle === handle && item.tier === tier && item.weight === weight);
+    if (index < 0) return;
+    const current = targets[index];
+    if (current.armed || current.target !== targetCents) return;
+    targets[index] = { ...current, armed: true };
+    writePriceTargets(targets);
+  }
+
+  /* ---- Per-size Ntfy alerts (back in stock and price drop), saved in this browser only ---- */
+
+  function readNtfyWatches() {
+    let raw;
+    try {
+      raw = JSON.parse(localStorage.getItem(NTFY_WATCHES_KEY) || '[]');
+    } catch {
+      return [];
+    }
+    if (!Array.isArray(raw)) return [];
+    const seen = new Set();
+    const watches = [];
+    raw.forEach(item => {
+      if (!item || typeof item !== 'object') return;
+      const handle = String(item.handle || '');
+      const rawTier = String(item.tier || '');
+      const weight = String(item.weight || '');
+      if (!HANDLE_KEY_PATTERN.test(handle) || !TIERS.includes(rawTier) || !WEIGHTS.includes(weight)) return;
+      const backInStock = item.backInStock === true;
+      const priceDrop = item.priceDrop === true;
+      if (!backInStock && !priceDrop) return;
+      const tier = canonicalHistorySize(rawTier, weight).tier;
+      const lastAvailable = item.lastAvailable === true ? true : item.lastAvailable === false ? false : null;
+      const lastPrice = Number.isInteger(item.lastPrice) && item.lastPrice > 0 && item.lastPrice <= MAX_PRICE_TARGET_CENTS
+        ? item.lastPrice
+        : null;
+      const key = `${handle}|${tier}|${weight}`;
+      if (seen.has(key)) return;
+      seen.add(key);
+      watches.push({ handle, tier, weight, backInStock, priceDrop, lastAvailable, lastPrice });
+    });
+    return watches;
+  }
+
+  function writeNtfyWatches(watches) {
+    try {
+      localStorage.setItem(NTFY_WATCHES_KEY, JSON.stringify(watches));
+      return true;
+    } catch (error) {
+      console.warn('Unable to save Ntfy size alerts:', error);
+      showToast('The Ntfy alert settings could not be saved.');
+      return false;
+    }
+  }
+
+  function updateNtfyWatch(handle, tier, weight, updater) {
+    const size = canonicalHistorySize(tier, weight);
+    const watches = readNtfyWatches();
+    const index = watches.findIndex(item => item.handle === handle && item.tier === size.tier && item.weight === size.weight);
+    const next = updater(index >= 0 ? watches[index] : null);
+    let stored = null;
+    if (next && (next.backInStock || next.priceDrop)) {
+      stored = {
+        handle,
+        tier: size.tier,
+        weight: size.weight,
+        backInStock: next.backInStock === true,
+        priceDrop: next.priceDrop === true,
+        lastAvailable: next.lastAvailable === true ? true : next.lastAvailable === false ? false : null,
+        lastPrice: Number.isInteger(next.lastPrice) && next.lastPrice > 0 ? next.lastPrice : null
+      };
+      if (index >= 0) watches[index] = stored;
+      else watches.push(stored);
+    } else if (index >= 0) {
+      watches.splice(index, 1);
+    }
+    writeNtfyWatches(watches);
+    return stored;
+  }
+
+  // A Ntfy email alert needs a real address; empty text or plain words do not count as setup.
+  function isValidNtfyEmail(value) {
+    return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(value || '').trim());
+  }
+
+  // Returns a config with only the Ntfy channels that are fully set up, or null when none are.
+  // App alerts turn on when a topic is set; email alerts turn on when a valid email is set.
+  function buildTargetNotificationConfig(settings = currentSettings) {
+    const appReady = !!String(settings.ntfyTopic || '').trim();
+    const emailReady = isValidNtfyEmail(settings.ntfyEmail);
+    if (!appReady && !emailReady) return null;
+    return {
+      ntfyAppEnabled: appReady,
+      ntfyEmailEnabled: emailReady,
+      ntfyTopic: appReady ? String(settings.ntfyTopic).trim() : '',
+      ntfyServer: String(settings.ntfyServer || DEFAULT_SETTINGS.ntfyServer).trim() || DEFAULT_SETTINGS.ntfyServer,
+      ntfyEmail: emailReady ? String(settings.ntfyEmail).trim() : ''
+    };
+  }
+
+  // Short size text for messages. The 28G Smalls tier already names the weight.
+  function formatTargetSizeLabel(tier, weight) {
+    if (tier === '28G Smalls' || !weight) return tier;
+    return `${tier} ${formatWeight(weight)}`;
+  }
+
+  async function sendPriceTargetAlert(product, variant, item) {
+    const config = buildTargetNotificationConfig();
+    if (!config) throw new Error('No Ntfy alert channel is set up');
+    const title = cleanProductTitle(product);
+    const message = [
+      '🎯 TARGET PRICE HIT 🎯',
+      '',
+      `🌿 ${title}`,
+      `   • ${formatTargetSizeLabel(item.tier, item.weight)}`,
+      `     Target: ${formatPrice(item.target / 100)}`,
+      `     Now: ${formatPrice(variant.priceNumber)} (${variant.available ? 'In Stock' : 'Out of Stock'})`,
+      '',
+      `🔗 ${buildProductUrl(product, variant.id)}`,
+      '',
+      `🕒 Updated: ${new Date().toLocaleString()}`
+    ].join('\n');
+    return sendNotification(config, 'LitFarms Target Price', message, 4);
+  }
+
+  async function sendNtfyWatchAlert(kind, product, variant, size, previousPriceCents) {
+    const config = buildTargetNotificationConfig();
+    if (!config) throw new Error('No Ntfy alert channel is set up');
+    const title = cleanProductTitle(product);
+    const sizeLabel = formatTargetSizeLabel(size.tier, size.weight);
+    const lines = kind === 'backInStock'
+      ? ['🔔 BACK IN STOCK 🔔', '', `🌿 ${title}`, `   • ${sizeLabel}`, `     Now: ${formatPrice(variant.priceNumber)} (In Stock)`]
+      : ['📉 PRICE DROP 📉', '', `🌿 ${title}`, `   • ${sizeLabel}`, `     Was: ${formatPrice((previousPriceCents || 0) / 100)}`, `     Now: ${formatPrice(variant.priceNumber)} (${variant.available ? 'In Stock' : 'Out of Stock'})`];
+    const message = [...lines, '', `🔗 ${buildProductUrl(product, variant.id)}`, '', `🕒 Updated: ${new Date().toLocaleString()}`].join('\n');
+    return sendNotification(config, kind === 'backInStock' ? 'LitFarms Back in Stock' : 'LitFarms Price Drop', message, kind === 'backInStock' ? 4 : 3);
+  }
+
+  // A target alerts once when the variant is in stock at or below the target, goes quiet,
+  // and arms again after the price rises above the target or the target is changed.
+  async function evaluatePriceTargetsOnce(products) {
+    const targets = readPriceTargets();
+    if (!targets.length) return;
+    for (const item of targets) {
+      const product = products.find(candidate => candidate.handle === item.handle);
+      if (!product) continue;
+      const size = canonicalHistorySize(item.tier, item.weight);
+      const variant = processFlowerVariants(product, { splitSmalls: true })
+        .find(candidate => candidate.correctedTier === size.tier && candidate.correctedWeight === size.weight);
+      if (!variant || !variant.hasPrice) continue;
+      const priceCents = Math.round(variant.priceNumber * 100);
+      if (priceCents > item.target) {
+        if (!item.armed) {
+          updatePriceTarget(item.handle, size.tier, size.weight, current => (current ? { ...current, armed: true } : null));
+        }
+        continue;
+      }
+      if (!item.armed || !variant.available) continue;
+      const config = buildTargetNotificationConfig();
+      if (!config) continue;
+      // Claim the alert first so an overlapping check cannot send it a second time.
+      if (!claimPriceTargetAlert(item.handle, size.tier, size.weight, item.target)) continue;
+      try {
+        await sendPriceTargetAlert(product, variant, { ...item, tier: size.tier, weight: size.weight });
+      } catch (error) {
+        console.warn('Target price alert failed:', error);
+        releasePriceTargetAlert(item.handle, size.tier, size.weight, item.target);
+        continue;
+      }
+      showToast(`${cleanProductTitle(product)} (${formatTargetSizeLabel(size.tier, size.weight)}) is ${formatPrice(variant.priceNumber)}, at or below your ${formatPrice(item.target / 100)} target.`);
+    }
+  }
+
+  // Back-in-stock and price-drop watches compare fresh flower data with the last saved
+  // state for each size. The saved state moves first, so an alert goes out at most once.
+  async function evaluateNtfyWatchesOnce(products) {
+    const watches = readNtfyWatches();
+    if (!watches.length) return;
+    if (!buildTargetNotificationConfig()) return; // Keep the saved state until a channel is set up.
+    for (const watch of watches) {
+      const product = products.find(candidate => candidate.handle === watch.handle);
+      if (!product) continue;
+      const size = canonicalHistorySize(watch.tier, watch.weight);
+      const variant = processFlowerVariants(product, { splitSmalls: true })
+        .find(candidate => candidate.correctedTier === size.tier && candidate.correctedWeight === size.weight);
+      if (!variant || !variant.hasPrice) continue;
+      const priceCents = Math.round(variant.priceNumber * 100);
+      const available = variant.available === true;
+      const sizeLabel = formatTargetSizeLabel(size.tier, size.weight);
+      // The baseline moves only after an alert sends. A failed send keeps the old
+      // baseline, so the next check tries again instead of losing the alert.
+      let nextAvailable = available;
+      let nextPrice = priceCents;
+      if (watch.backInStock && available && watch.lastAvailable === false) {
+        try {
+          await sendNtfyWatchAlert('backInStock', product, variant, size, null);
+          showToast(`${cleanProductTitle(product)} (${sizeLabel}) is back in stock.`);
+        } catch (error) {
+          console.warn('Back-in-stock alert failed:', error);
+          nextAvailable = watch.lastAvailable;
+        }
+      }
+      if (watch.priceDrop && watch.lastPrice !== null && priceCents < watch.lastPrice) {
+        try {
+          await sendNtfyWatchAlert('priceDrop', product, variant, size, watch.lastPrice);
+          showToast(`${cleanProductTitle(product)} (${sizeLabel}) dropped to ${formatPrice(variant.priceNumber)}.`);
+        } catch (error) {
+          console.warn('Price drop alert failed:', error);
+          nextPrice = watch.lastPrice;
+        }
+      }
+      if (nextAvailable !== watch.lastAvailable || nextPrice !== watch.lastPrice) {
+        updateNtfyWatch(watch.handle, size.tier, size.weight, current =>
+          (current ? { ...current, lastAvailable: nextAvailable, lastPrice: nextPrice } : current));
+      }
+    }
+  }
+
+  // Runs every product alert check in this browser only, one run at a time.
+  let productAlertRun = null;
+  let productAlertRerun = false;
+
+  function evaluateProductAlerts(products) {
+    if (PAGE !== 'flower' || !Array.isArray(products) || !products.length) return Promise.resolve();
+    if (productAlertRun) {
+      // Another check is running. Run once more with the newest data when it finishes.
+      productAlertRerun = true;
+      return productAlertRun;
+    }
+    productAlertRun = (async () => {
+      await evaluatePriceTargetsOnce(products);
+      await evaluateNtfyWatchesOnce(products);
+    })().finally(() => {
+      productAlertRun = null;
+      if (productAlertRerun) {
+        productAlertRerun = false;
+        runPriceTargetCheck();
+      }
+    });
+    return productAlertRun;
+  }
+
+  function runPriceTargetCheck() {
+    if (PAGE !== 'flower') return;
+    evaluateProductAlerts(state.products).catch(error => console.warn('Product alert check failed:', error));
+  }
+
+  /* ---- Chart model and drawing ---- */
+
+  function getPriceHistoryLine(history, handle, tier, weight) {
+    if (!history || !history.products) return null;
+    const product = history.products[handle];
+    if (!product) return null;
+    const size = canonicalHistorySize(tier, weight);
+    const line = product[`${size.tier}|${size.weight}`];
+    if (!line || !line.p.length) return null;
+    return line;
+  }
+
+  function formatChartAxisDate(ms, spanMs) {
+    const date = new Date(ms);
+    const options = spanMs > 200 * PRICE_HISTORY_DAY_MS
+      ? { month: 'short', year: 'numeric' }
+      : { month: 'short', day: 'numeric' };
+    try { return date.toLocaleString('en-US', options); } catch { return date.toLocaleDateString(); }
+  }
+
+  function formatHistoryDate(ms) {
+    const date = new Date(ms);
+    const options = date.getFullYear() === new Date().getFullYear()
+      ? { month: 'short', day: 'numeric' }
+      : { month: 'short', year: 'numeric' };
+    try { return date.toLocaleString('en-US', options); } catch { return date.toLocaleDateString(); }
+  }
+
+  function formatChartTooltipDate(ms) {
+    try {
+      return new Date(ms).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    } catch { return new Date(ms).toLocaleString(); }
+  }
+
+  function formatHistoryUpdated(ms) {
+    const date = new Date(ms);
+    const options = { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' };
+    if (date.getFullYear() !== new Date().getFullYear()) options.year = 'numeric';
+    try { return date.toLocaleString([], options); } catch { return date.toLocaleString(); }
+  }
+
+  function formatAxisPrice(cents) {
+    const value = cents / 100;
+    return Number.isInteger(value) ? `$${value}` : `$${value.toFixed(2)}`;
+  }
+
+  function nicePriceStepCents(rawStep) {
+    if (!(rawStep > 0)) return 100;
+    const power = Math.pow(10, Math.floor(Math.log10(rawStep)));
+    const fraction = rawStep / power;
+    const nice = fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 2.5 ? 2.5 : fraction <= 5 ? 5 : 10;
+    return Math.max(100, Math.round(nice * power));
+  }
+
+  function buildPriceHistoryModel(history, line, options) {
+    const nowMs = options.nowMs;
+    const rangeDays = options.rangeDays;
+    const targetCents = options.targetCents > 0 ? options.targetCents : 0;
+    const hourToTime = hour => history.startMs + hour * PRICE_HISTORY_HOUR_MS;
+    const rangeStart = Math.max(nowMs - rangeDays * PRICE_HISTORY_DAY_MS, history.startMs);
+    const domainEnd = Math.max(nowMs, rangeStart + PRICE_HISTORY_HOUR_MS);
+
+    const pricePoints = [];
+    for (const [hour, price] of line.p) {
+      const time = hourToTime(hour);
+      if (time <= domainEnd) pricePoints.push({ time, price, hour });
+    }
+    if (!pricePoints.length) return null;
+
+    let anchorPrice = null;
+    const windowPoints = [];
+    pricePoints.forEach(point => {
+      if (point.time <= rangeStart) anchorPrice = point.price;
+      else windowPoints.push(point);
+    });
+    const points = [];
+    if (anchorPrice !== null) points.push({ time: rangeStart, price: anchorPrice });
+    windowPoints.forEach(point => points.push(point));
+    if (!points.length) return null;
+
+    const stockEvents = [];
+    for (const [hour, state] of line.s || []) {
+      const time = hourToTime(hour);
+      if (time <= domainEnd) stockEvents.push({ time, state });
+    }
+    let stockAtStart = null;
+    const visibleStockEvents = [];
+    stockEvents.forEach(event => {
+      if (event.time <= rangeStart) stockAtStart = event.state;
+      else visibleStockEvents.push(event);
+    });
+    const stockSegments = [];
+    let cursor = rangeStart;
+    let state = stockAtStart;
+    let known = stockAtStart !== null;
+    visibleStockEvents.forEach(event => {
+      if (event.time > cursor) stockSegments.push({ from: cursor, to: event.time, state: known ? state : null });
+      cursor = event.time;
+      state = event.state;
+      known = true;
+    });
+    if (cursor < domainEnd) stockSegments.push({ from: cursor, to: domainEnd, state: known ? state : null });
+    const lastStockEvent = stockEvents.length ? stockEvents[stockEvents.length - 1] : null;
+    const recentStockEvents = stockEvents.filter(event => event.time >= rangeStart).slice(-4).reverse();
+    let trackedMs = 0;
+    let outMs = 0;
+    stockSegments.forEach(segment => {
+      if (segment.state === null) return;
+      const duration = Math.max(0, segment.to - segment.from);
+      trackedMs += duration;
+      if (segment.state === 0) outMs += duration;
+    });
+
+    const values = points.map(point => point.price);
+    const low = Math.min(...values);
+    const high = Math.max(...values);
+    const last = points[points.length - 1].price;
+    const lowPoint = points.find(point => point.price === low);
+    const highPoint = points.find(point => point.price === high);
+
+    return {
+      rangeStart,
+      domainEnd,
+      points,
+      stockSegments,
+      visibleStockEvents,
+      stockChangeCount: visibleStockEvents.length,
+      recentStockEvents,
+      trackedMs,
+      outPercent: trackedMs > 0 ? Math.round((outMs / trackedMs) * 100) : null,
+      currentStock: lastStockEvent ? lastStockEvent.state : null,
+      stockSince: lastStockEvent ? lastStockEvent.time : null,
+      low,
+      high,
+      last,
+      lowTime: lowPoint ? lowPoint.time : null,
+      highTime: highPoint ? highPoint.time : null,
+      targetCents
+    };
+  }
+
+  // ---- Smooth chart helpers for the history tabs ----
+
+  function historyChartFrame(width) {
+    const W = Math.max(240, Math.round(width || 360));
+    const padL = 46;
+    const padR = 10;
+    const padT = 12;
+    const plotW = W - padL - padR;
+    const plotH = 110;
+    const plotBottom = padT + plotH;
+    const labelY = plotBottom + 16;
+    return { W, padL, padR, padT, plotW, plotH, plotBottom, labelY, H: labelY + 6 };
+  }
+
+  function buildHistoryXLabels(model, frame, span) {
+    const midTime = model.rangeStart + span / 2;
+    return [
+      { time: model.rangeStart, anchor: 'start', x: frame.padL },
+      { time: midTime, anchor: 'middle', x: frame.padL + frame.plotW / 2 },
+      { time: model.domainEnd, anchor: 'end', x: frame.W - frame.padR }
+    ].map(item =>
+      `<text class="ph-axis-label" x="${item.x.toFixed(1)}" y="${frame.labelY}" text-anchor="${item.anchor}">${escapeHtml(formatChartAxisDate(item.time, span))}</text>`
+    ).join('');
+  }
+
+  // Collapses price points into flat runs: { from, to, value }.
+  function buildPriceRuns(model) {
+    const runs = [];
+    model.points.forEach((point, index) => {
+      const nextTime = index + 1 < model.points.length ? model.points[index + 1].time : model.domainEnd;
+      const last = runs[runs.length - 1];
+      if (last && last.value === point.price) {
+        last.to = nextTime;
+      } else {
+        runs.push({ from: point.time, to: nextTime, value: point.price });
+      }
+    });
+    if (runs.length) runs[runs.length - 1].to = model.domainEnd;
+    return runs;
+  }
+
+  // Stock segments as runs on a 0-100 scale: 100 = in stock, 0 = out of stock.
+  function buildStockRuns(model) {
+    return model.stockSegments
+      .filter(segment => segment.state === 0 || segment.state === 1)
+      .map(segment => ({ from: segment.from, to: segment.to, value: segment.state === 1 ? 100 : 0 }));
+  }
+
+  // Holds each run's value until just before the next change, then eases into the new
+  // value. A smooth curve through these points stays flat between changes and bends
+  // around the change time, so it reads as a smooth line without hard steps.
+  function buildCurvePoints(runs, rangeStart, domainEnd, span) {
+    const points = [];
+    const pushPoint = (time, value) => {
+      const t = Math.max(rangeStart, Math.min(domainEnd, Math.round(time)));
+      const last = points[points.length - 1];
+      if (last && t <= last.time) {
+        last.value = value;
+        return;
+      }
+      points.push({ time: t, value });
+    };
+    runs.forEach((run, index) => {
+      if (!points.length) pushPoint(run.from, run.value);
+      if (index === runs.length - 1) {
+        pushPoint(domainEnd, run.value);
+        return;
+      }
+      const next = runs[index + 1];
+      const lastTime = points[points.length - 1].time;
+      const room = next.from - lastTime;
+      const delta = Math.min((next.from - run.from) * 0.3, span * 0.02, room * 0.8);
+      if (delta >= 2 && next.from - delta > lastTime) pushPoint(next.from - delta, run.value);
+      pushPoint(next.from, next.value);
+    });
+    return points;
+  }
+
+  // Monotone cubic curve (Fritsch-Carlson) written as SVG cubic Beziers through pixel points.
+  function buildSmoothPath(pixelPoints) {
+    if (!pixelPoints.length) return '';
+    const fmt = value => value.toFixed(1);
+    if (pixelPoints.length === 1) return `M${fmt(pixelPoints[0].x)} ${fmt(pixelPoints[0].y)}`;
+    const n = pixelPoints.length;
+    const dx = [];
+    const slope = [];
+    for (let i = 0; i < n - 1; i += 1) {
+      dx[i] = Math.max(0.0001, pixelPoints[i + 1].x - pixelPoints[i].x);
+      slope[i] = (pixelPoints[i + 1].y - pixelPoints[i].y) / dx[i];
+    }
+    const tangent = new Array(n).fill(0);
+    if (n === 2) {
+      tangent[0] = slope[0];
+      tangent[1] = slope[0];
+    } else {
+      for (let i = 1; i < n - 1; i += 1) {
+        if (slope[i - 1] * slope[i] <= 0) {
+          tangent[i] = 0;
+        } else {
+          const w1 = 2 * dx[i] + dx[i - 1];
+          const w2 = dx[i] + 2 * dx[i - 1];
+          tangent[i] = (w1 + w2) / (w1 / slope[i - 1] + w2 / slope[i]);
+        }
+      }
+      tangent[0] = slope[0];
+      tangent[n - 1] = slope[n - 2];
+      // Keep every curve segment between its two end values (no overshoot).
+      for (let i = 0; i < n - 1; i += 1) {
+        if (slope[i] === 0) {
+          tangent[i] = 0;
+          tangent[i + 1] = 0;
+          continue;
+        }
+        const alpha = tangent[i] / slope[i];
+        const beta = tangent[i + 1] / slope[i];
+        const magnitude = Math.hypot(alpha, beta);
+        if (magnitude > 3) {
+          const scale = 3 / magnitude;
+          tangent[i] = scale * alpha * slope[i];
+          tangent[i + 1] = scale * beta * slope[i];
+        }
+      }
+    }
+    let d = `M${fmt(pixelPoints[0].x)} ${fmt(pixelPoints[0].y)}`;
+    for (let i = 0; i < n - 1; i += 1) {
+      const c1x = pixelPoints[i].x + dx[i] / 3;
+      const c1y = pixelPoints[i].y + tangent[i] * dx[i] / 3;
+      const c2x = pixelPoints[i + 1].x - dx[i] / 3;
+      const c2y = pixelPoints[i + 1].y - tangent[i + 1] * dx[i] / 3;
+      d += ` C${fmt(c1x)} ${fmt(c1y)} ${fmt(c2x)} ${fmt(c2y)} ${fmt(pixelPoints[i + 1].x)} ${fmt(pixelPoints[i + 1].y)}`;
+    }
+    return d;
+  }
+
+  function renderPriceHistoryChart(model, width, rangeLabel) {
+    const frame = historyChartFrame(width);
+    const { W, padL, padR, padT, plotW, plotH, plotBottom, H } = frame;
+    const span = Math.max(1, model.domainEnd - model.rangeStart);
+    const xOf = time => padL + ((time - model.rangeStart) / span) * plotW;
+
+    const prices = model.points.map(point => point.price);
+    let minPrice = Math.min(...prices);
+    let maxPrice = Math.max(...prices);
+    const priceSpread = Math.max(maxPrice - minPrice, maxPrice * 0.05, 100);
+    // A target far outside the price range would squash the price line, so it stays off
+    // the axis and its line is pinned to the top or bottom edge of the chart.
+    let targetOffAxis = '';
+    if (model.targetCents) {
+      const margin = priceSpread * 0.35;
+      if (model.targetCents >= minPrice - margin && model.targetCents <= maxPrice + margin) {
+        minPrice = Math.min(minPrice, model.targetCents);
+        maxPrice = Math.max(maxPrice, model.targetCents);
+      } else {
+        targetOffAxis = model.targetCents < minPrice ? 'below' : 'above';
+      }
+    }
+    const spread = Math.max(maxPrice - minPrice, maxPrice * 0.05, 100);
+    minPrice = Math.max(0, minPrice - spread * 0.1);
+    maxPrice += spread * 0.1;
+    const step = nicePriceStepCents((maxPrice - minPrice) / 3);
+    let yMin = Math.floor(minPrice / step) * step;
+    if (yMin < 0) yMin = 0;
+    const yMax = Math.max(yMin + step, Math.ceil(maxPrice / step) * step);
+    const ticks = [];
+    for (let value = yMin; value <= yMax + step / 2; value += step) ticks.push(Math.round(value));
+    const yOf = price => padT + (1 - (price - yMin) / Math.max(1, yMax - yMin)) * plotH;
+
+    const gridHtml = ticks.map(value => {
+      const y = yOf(value);
+      return `<line class="ph-grid-line" x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}"></line>` +
+        `<text class="ph-axis-label" x="${padL - 6}" y="${(y + 3.2).toFixed(1)}" text-anchor="end">${escapeHtml(formatAxisPrice(value))}</text>`;
+    }).join('');
+
+    const curve = buildCurvePoints(buildPriceRuns(model), model.rangeStart, model.domainEnd, span);
+    const pixel = curve.map(point => ({ x: xOf(point.time), y: yOf(point.value) }));
+    const linePath = buildSmoothPath(pixel);
+    const first = pixel[0];
+    const last = pixel[pixel.length - 1];
+    const areaPath = `${linePath} L${last.x.toFixed(1)} ${plotBottom} L${first.x.toFixed(1)} ${plotBottom} Z`;
+
+    let targetHtml = '';
+    if (model.targetCents) {
+      const targetY = targetOffAxis === 'below' ? plotBottom : targetOffAxis === 'above' ? padT : yOf(model.targetCents);
+      const targetLabelY = targetY - padT < 14 ? targetY + 12 : targetY - 5;
+      targetHtml =
+        `<line class="ph-target-line" x1="${padL}" y1="${targetY.toFixed(1)}" x2="${W - padR}" y2="${targetY.toFixed(1)}"></line>` +
+        `<text class="ph-target-label" x="${W - padR - 2}" y="${targetLabelY.toFixed(1)}" text-anchor="end">Target ${escapeHtml(formatPrice(model.targetCents / 100))}</text>`;
+    }
+
+    const ariaLabel = `Price history for ${rangeLabel}: low ${formatPrice(model.low / 100)}, ` +
+      `high ${formatPrice(model.high / 100)}, last ${formatPrice(model.last / 100)}.`;
+    const html = `<svg class="history-chart-svg price-chart-svg" role="img" aria-label="${escapeHtml(ariaLabel)}" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" focusable="false">` +
+      `<defs><linearGradient id="priceAreaRamp" x1="0" y1="0" x2="0" y2="1">` +
+      `<stop offset="0%" style="stop-color: var(--accent); stop-opacity: 0.3"></stop>` +
+      `<stop offset="100%" style="stop-color: var(--accent); stop-opacity: 0"></stop>` +
+      `</linearGradient></defs>` +
+      `${gridHtml}` +
+      `<path class="ph-area" d="${areaPath}" fill="url(#priceAreaRamp)"></path>` +
+      `<path class="ph-line" d="${linePath}"></path>` +
+      `${targetHtml}` +
+      `<circle class="ph-dot" cx="${last.x.toFixed(1)}" cy="${last.y.toFixed(1)}" r="3.6"></circle>` +
+      `<line class="ph-hover-guide" x1="0" y1="${padT}" x2="0" y2="${plotBottom}" hidden></line>` +
+      `${buildHistoryXLabels(model, frame, span)}</svg>`;
+
+    return {
+      html,
+      geometry: { W, padL, padR, plotW, plotH, padT, plotBottom, span }
+    };
+  }
+
+  function renderStockHistoryChart(model, width, rangeLabel) {
+    const frame = historyChartFrame(width);
+    const { W, padL, padR, padT, plotW, plotH, plotBottom, H } = frame;
+    const span = Math.max(1, model.domainEnd - model.rangeStart);
+    const xOf = time => padL + ((time - model.rangeStart) / span) * plotW;
+    const yOf = value => padT + (1 - value / 100) * plotH;
+
+    const stockTicks = [{ value: 100, label: '100%' }, { value: 50, label: '50%' }, { value: 0, label: '0%' }];
+    const gridHtml = stockTicks.map(tick => {
+      const y = yOf(tick.value);
+      return `<line class="ph-grid-line" x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}"></line>` +
+        `<text class="ph-axis-label" x="${padL - 6}" y="${(y + 3.2).toFixed(1)}" text-anchor="end">${tick.label}</text>`;
+    }).join('');
+
+    const bandsHtml = model.stockSegments.filter(segment => segment.state === 0).map(segment => {
+      const x1 = xOf(segment.from);
+      const x2 = xOf(segment.to);
+      return `<rect class="sh-band" x="${x1.toFixed(1)}" y="${padT}" width="${Math.max(1, x2 - x1).toFixed(1)}" height="${plotH}"></rect>`;
+    }).join('');
+
+    const curve = buildCurvePoints(buildStockRuns(model), model.rangeStart, model.domainEnd, span);
+    const pixel = curve.map(point => ({ x: xOf(point.time), y: yOf(point.value) }));
+    if (!pixel.length) return null;
+    const linePath = buildSmoothPath(pixel);
+    const first = pixel[0];
+    const last = pixel[pixel.length - 1];
+    const areaPath = `${linePath} L${last.x.toFixed(1)} ${plotBottom} L${first.x.toFixed(1)} ${plotBottom} Z`;
+
+    const dotsHtml = (model.visibleStockEvents || []).map(event => {
+      const rawY = yOf(event.state === 1 ? 100 : 0);
+      const cy = Math.min(plotBottom - 2.5, Math.max(padT + 2.5, rawY));
+      return `<circle class="sh-dot ${event.state === 1 ? 'is-in' : 'is-out'}" cx="${xOf(event.time).toFixed(1)}" cy="${cy.toFixed(1)}" r="2.6"></circle>`;
+    }).join('');
+    const endDotHtml = model.currentStock === 0 || model.currentStock === 1
+      ? `<circle class="sh-end-dot ${model.currentStock === 1 ? 'is-in' : 'is-out'}" cx="${last.x.toFixed(1)}" cy="${last.y.toFixed(1)}" r="3.6"></circle>`
+      : '';
+
+    const inPercent = model.outPercent === null ? null : 100 - model.outPercent;
+    const stateText = model.currentStock === 1 ? ' Currently in stock.' : model.currentStock === 0 ? ' Currently out of stock.' : '';
+    const ariaLabel = `Stock history for ${rangeLabel}: in stock ${inPercent === null ? 'for an unknown time' : `${inPercent}% of tracked time`}, ` +
+      `${model.stockChangeCount} stock ${model.stockChangeCount === 1 ? 'change' : 'changes'}.${stateText}`;
+    const html = `<svg class="history-chart-svg stock-chart-svg" role="img" aria-label="${escapeHtml(ariaLabel)}" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" focusable="false">` +
+      `<defs><linearGradient id="stockAreaRamp" x1="0" y1="0" x2="0" y2="1">` +
+      `<stop offset="0%" style="stop-color: var(--success); stop-opacity: 0.26"></stop>` +
+      `<stop offset="100%" style="stop-color: var(--success); stop-opacity: 0"></stop>` +
+      `</linearGradient></defs>` +
+      `${bandsHtml}${gridHtml}` +
+      `<path class="sh-area" d="${areaPath}" fill="url(#stockAreaRamp)"></path>` +
+      `<path class="sh-line" d="${linePath}"></path>` +
+      `${dotsHtml}${endDotHtml}` +
+      `<line class="ph-hover-guide" x1="0" y1="${padT}" x2="0" y2="${plotBottom}" hidden></line>` +
+      `${buildHistoryXLabels(model, frame, span)}</svg>`;
+
+    return {
+      html,
+      geometry: { W, padL, padR, plotW, plotH, padT, plotBottom, span }
+    };
+  }
+
+  function bindHistoryChartHover(container, chart, model, kind) {
+    const svgEl = $('.history-chart-svg', container);
+    const tooltip = $('[data-history-tooltip]', container);
+    const guide = svgEl ? $('.ph-hover-guide', svgEl) : null;
+    if (!svgEl || !tooltip || !guide) return;
+    const geometry = chart.geometry;
+    const hideTooltip = () => {
+      tooltip.hidden = true;
+      guide.setAttribute('hidden', '');
+    };
+    svgEl.addEventListener('pointermove', event => {
+      if (event.pointerType === 'touch') return;
+      const rect = svgEl.getBoundingClientRect();
+      if (!rect.width) return;
+      const svgX = ((event.clientX - rect.left) / rect.width) * geometry.W;
+      if (svgX < geometry.padL || svgX > geometry.W - geometry.padR) {
+        hideTooltip();
+        return;
+      }
+      const hoverTime = model.rangeStart + ((svgX - geometry.padL) / geometry.plotW) * geometry.span;
+      let text = '';
+      if (kind === 'price') {
+        let price = null;
+        for (const point of model.points) {
+          if (point.time <= hoverTime) price = point.price;
+          else break;
+        }
+        if (price === null) {
+          hideTooltip();
+          return;
+        }
+        text = `${formatChartTooltipDate(hoverTime)} · ${formatPrice(price / 100)}`;
+      } else {
+        const segment = model.stockSegments.find(item =>
+          (item.state === 0 || item.state === 1) && hoverTime >= item.from && hoverTime <= item.to);
+        if (!segment) {
+          hideTooltip();
+          return;
+        }
+        text = `${formatChartTooltipDate(hoverTime)} · ${segment.state === 1 ? 'In stock' : 'Out of stock'}`;
+      }
+      guide.removeAttribute('hidden');
+      guide.setAttribute('x1', svgX.toFixed(1));
+      guide.setAttribute('x2', svgX.toFixed(1));
+      tooltip.textContent = text;
+      tooltip.hidden = false;
+      // Tooltip left is set from the plot area (the SVG box), which sits inside the
+      // padded chart card, so the horizontal offset is measured against the parent box.
+      const host = tooltip.offsetParent || container;
+      const hostRect = host.getBoundingClientRect();
+      const px = rect.left - hostRect.left + (svgX / geometry.W) * rect.width;
+      const half = (tooltip.offsetWidth || 120) / 2;
+      const maxLeft = Math.max(half, hostRect.width - half);
+      const clamped = Math.min(Math.max(px, half), maxLeft);
+      tooltip.style.left = `${clamped.toFixed(1)}px`;
+    });
+    svgEl.addEventListener('pointerleave', hideTooltip);
+  }
+
+  function buildHistoryRangeButtonsHtml(label) {
+    return `<div class="price-range-group" role="group" aria-label="${label}">
+      ${PRICE_HISTORY_RANGES.map(range =>
+        `<button type="button" class="price-range-btn history-range-btn" data-range-days="${range.days}" aria-pressed="false">${range.label}</button>`).join('')}
+    </div>`;
+  }
+
+  function buildProductTabsHtml({ description, factsHtml }) {
+    const coaHtml = description.coaUrl ? `
+      <section class="coa-section" aria-label="Cannabinoid profile">
+        <div class="coa-section-head">
+          <h4 class="tab-block-title">Cannabinoid Profile</h4>
+          <a class="coa-pdf-link" href="${escapeHtml(buildCoaPdfViewerUrl(description.coaUrl))}" target="_blank" rel="noopener noreferrer" title="Open the COA PDF in Google's PDF viewer">
+            View actual COA PDF
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"></path><path d="M8 7h9v9"></path></svg>
+          </a>
+        </div>
+        <div class="coa-panel">
+          <div class="coa-panel-body">
+            <p class="coa-panel-status" data-coa-status role="status" aria-live="polite">Loading…</p>
+            <div class="coa-panel-content" data-coa-content>
+              <div class="coa-loading" role="status"><span class="coa-spinner" aria-hidden="true"></span><span>Reading certificate of analysis…</span></div>
+            </div>
+          </div>
+        </div>
+      </section>` : `
+      <div class="coa-panel coa-panel--empty">
+        <div class="coa-panel-body">
+          <p class="coa-panel-message">No COA is linked for this product.</p>
+        </div>
+      </div>`;
+
+    return `
+      <div class="product-modal-tabs">
+        <div class="product-tab-bar" role="tablist" aria-label="Product details sections">
+          ${PRODUCT_DETAIL_TABS.map(tab =>
+            `<button type="button" class="product-tab" id="product-tab-${tab.id}" role="tab" aria-selected="false" aria-controls="product-panel-${tab.id}" tabindex="-1" data-product-tab="${tab.id}">${tab.label}</button>`).join('')}
+        </div>
+        <div class="product-tab-panels">
+          <section class="product-tab-panel" id="product-panel-description" role="tabpanel" aria-labelledby="product-tab-description" data-product-panel="description" hidden>
+            <div class="product-description product-modal-description">${description.html}</div>
+            <section class="product-facts" aria-label="Product details">
+              <h4 class="tab-block-title">Details</h4>
+              <dl class="product-facts-grid">${factsHtml}</dl>
+            </section>
+          </section>
+          <section class="product-tab-panel" id="product-panel-coa" role="tabpanel" aria-labelledby="product-tab-coa" data-product-panel="coa" hidden>
+            ${coaHtml}
+          </section>
+          <section class="product-tab-panel" id="product-panel-price" role="tabpanel" aria-labelledby="product-tab-price" data-product-panel="price" hidden>
+            <div class="history-panel">
+              <div class="history-head">
+                <span class="history-status" data-history-status="price" role="status" aria-live="polite">Loading…</span>
+                ${buildHistoryRangeButtonsHtml('Price history range')}
+              </div>
+              <div class="history-content" data-history-content="price"></div>
+            </div>
+          </section>
+          <section class="product-tab-panel" id="product-panel-stock" role="tabpanel" aria-labelledby="product-tab-stock" data-product-panel="stock" hidden>
+            <div class="history-panel">
+              <div class="history-head">
+                <span class="history-status" data-history-status="stock" role="status" aria-live="polite">Loading…</span>
+                ${buildHistoryRangeButtonsHtml('Stock history range')}
+              </div>
+              <div class="history-content" data-history-content="stock"></div>
+            </div>
+          </section>
+          <section class="product-tab-panel" id="product-panel-ntfy" role="tabpanel" aria-labelledby="product-tab-ntfy" data-product-panel="ntfy" hidden>
+            <div class="ntfy-tab">
+              <section class="ntfy-card">
+                <div class="ntfy-card-head">
+                  <div class="ntfy-card-heading">
+                    <h4 class="tab-block-title">Target price</h4>
+                    <p class="ntfy-size" data-target-size></p>
+                  </div>
+                  <span class="ntfy-status-pill is-off" data-target-status>Off</span>
+                </div>
+                <form class="price-target-form" data-price-target-form novalidate>
+                  <div class="price-target-row">
+                    <label class="price-target-label" for="price-target-input">Alert me at or below</label>
+                    <div class="price-target-controls">
+                      <span class="price-target-field">
+                        <span class="price-target-currency" aria-hidden="true">$</span>
+                        <input class="price-target-input" id="price-target-input" data-price-target-input type="number" inputmode="decimal" min="0.01" max="100000" step="0.01" placeholder="120.00" autocomplete="off">
+                      </span>
+                      <button class="price-target-set" type="submit" data-price-target-set>Set Target</button>
+                      <button class="price-target-clear" type="button" data-price-target-clear hidden>Clear</button>
+                    </div>
+                  </div>
+                  <p class="price-target-note" data-price-target-note></p>
+                </form>
+              </section>
+              <section class="ntfy-card">
+                <h4 class="tab-block-title">Alerts for this size</h4>
+                <div class="ntfy-watch-list">
+                  <label class="toggle-row ntfy-watch-row" for="watch-back-in-stock">
+                    <span class="toggle-copy">
+                      <span class="toggle-title">Back-in-stock alert</span>
+                      <span class="toggle-desc">Send an Ntfy alert when this size comes back in stock.</span>
+                    </span>
+                    <input type="checkbox" id="watch-back-in-stock" class="toggle-input" data-watch-toggle="backInStock">
+                    <span class="toggle-switch" aria-hidden="true"></span>
+                  </label>
+                  <label class="toggle-row ntfy-watch-row" for="watch-price-drop">
+                    <span class="toggle-copy">
+                      <span class="toggle-title">Price drop alert</span>
+                      <span class="toggle-desc">Send an Ntfy alert when this size drops to a lower price.</span>
+                    </span>
+                    <input type="checkbox" id="watch-price-drop" class="toggle-input" data-watch-toggle="priceDrop">
+                    <span class="toggle-switch" aria-hidden="true"></span>
+                  </label>
+                </div>
+              </section>
+              <section class="ntfy-card">
+                <h4 class="tab-block-title">Ntfy channels</h4>
+                <dl class="ntfy-channel-list">
+                  <div class="ntfy-channel"><dt>App notifications</dt><dd data-channel-app>Off</dd></div>
+                  <div class="ntfy-channel"><dt>Email notifications</dt><dd data-channel-email>Off</dd></div>
+                </dl>
+                <p class="ntfy-channel-note" data-channel-note></p>
+                <button type="button" class="ntfy-settings-btn" data-open-notification-settings>Open Ntfy Settings</button>
+              </section>
+            </div>
+          </section>
+        </div>
+      </div>`;
+  }
+
   function openFlowerProductModal(product, initialVariant, options = {}) {
     const variants = getFilteredFlowerVariants(product, state.filters);
     const variantsByTier = {};
@@ -1797,27 +2914,6 @@
       `<div class="product-fact"><dt>${escapeHtml(row.label)}</dt><dd${row.fact ? ` data-fact="${row.fact}"` : ''}>${escapeHtml(row.value)}</dd></div>`
     ).join('');
 
-    // The Cannabinoid Profile label sits above the panel, in line with the Description
-    // and Details labels. The PDF link shares that label row; the panel holds the chart.
-    const coaPanelHtml = description.coaUrl ? `
-          <section class="coa-section" aria-label="Cannabinoid profile">
-            <div class="coa-section-head">
-              <h3 class="modal-section-title">Cannabinoid Profile</h3>
-              <a class="coa-pdf-link" href="${escapeHtml(buildCoaPdfViewerUrl(description.coaUrl))}" target="_blank" rel="noopener noreferrer" title="Open the COA PDF in Google's PDF viewer">
-                View actual COA PDF
-                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"></path><path d="M8 7h9v9"></path></svg>
-              </a>
-            </div>
-            <div class="coa-panel">
-              <div class="coa-panel-body">
-                <p class="coa-panel-status" data-coa-status role="status" aria-live="polite">Loading…</p>
-                <div class="coa-panel-content" data-coa-content>
-                  <div class="coa-loading" role="status"><span class="coa-spinner" aria-hidden="true"></span><span>Reading certificate of analysis…</span></div>
-                </div>
-              </div>
-            </div>
-          </section>` : '';
-
     const bodyHtml = `
       <div class="product-modal-media">
         <div class="product-modal-media-inner">
@@ -1838,21 +2934,12 @@
           <div class="stock-state"><span class="stock-dot" aria-hidden="true"></span><span class="stock-text"></span></div>
         </div>
       </div>
-      <div class="product-modal-details">
-        <section class="product-description-block" aria-label="Description">
-          <h3 class="modal-section-title">Description</h3>
-          <div class="product-description product-modal-description">${description.html}</div>
-        </section>
-        <section class="product-facts" aria-label="Product details">
-          <h3 class="modal-section-title">Details</h3>
-          <dl class="product-facts-grid">${factsHtml}</dl>
-        </section>
-        ${coaPanelHtml}
-      </div>`;
+      ${buildProductTabsHtml({ description, factsHtml })}`;
 
     const shell = setProductModalContent(displayTitle, bodyHtml);
     if (!shell) return;
     const { modal, body, footer } = shell;
+    body.classList.add('has-product-tabs');
     const siteLink = $('#product-modal-site-link');
     if (siteLink) {
       siteLink.hidden = false;
@@ -1873,6 +2960,448 @@
       pricePerGram: $('[data-fact="pricePerGram"]', body),
       totalCannabinoids: $('[data-fact="totalCannabinoids"]', body)
     };
+
+    const tabsRoot = $('.product-modal-tabs', body);
+    const tabBar = $('.product-tab-bar', body);
+    const tabButtons = $$('.product-tab', body);
+    const tabPanels = $$('.product-tab-panel', body);
+    const priceHistoryContent = $('[data-history-content="price"]', body);
+    const stockHistoryContent = $('[data-history-content="stock"]', body);
+    const priceHistoryStatus = $('[data-history-status="price"]', body);
+    const stockHistoryStatus = $('[data-history-status="stock"]', body);
+    const historyRangeButtons = $$('.history-range-btn', body);
+    const priceTargetForm = $('[data-price-target-form]', body);
+    const priceTargetInput = $('[data-price-target-input]', body);
+    const priceTargetSet = $('[data-price-target-set]', body);
+    const priceTargetClear = $('[data-price-target-clear]', body);
+    const priceTargetNote = $('[data-price-target-note]', body);
+    const targetSizeEl = $('[data-target-size]', body);
+    const targetStatusEl = $('[data-target-status]', body);
+    const watchToggles = $$('[data-watch-toggle]', body);
+    const channelAppEl = $('[data-channel-app]', body);
+    const channelEmailEl = $('[data-channel-email]', body);
+    const channelNoteEl = $('[data-channel-note]', body);
+    const openNotificationSettingsBtn = $('[data-open-notification-settings]', body);
+
+    const TAB_NAMES = PRODUCT_DETAIL_TABS.map(tab => tab.id);
+    const isHistoryTab = name => name === 'price' || name === 'stock';
+    let activeTab = TAB_NAMES.includes(productDetailsTab) ? productDetailsTab : 'description';
+    let priceHistoryRangeDays = PRICE_HISTORY_DEFAULT_RANGE_DAYS;
+    let priceHistoryDrawToken = 0;
+    let stockHistoryDrawToken = 0;
+    let historyResizeFrame = null;
+
+    const readCurrentTarget = () => {
+      const size = canonicalHistorySize(activeTier, activeWeight);
+      return readPriceTargets().find(item =>
+        item.handle === product.handle && item.tier === size.tier && item.weight === size.weight) || null;
+    };
+
+    const readCurrentWatch = () => {
+      const size = canonicalHistorySize(activeTier, activeWeight);
+      return readNtfyWatches().find(item =>
+        item.handle === product.handle && item.tier === size.tier && item.weight === size.weight) || null;
+    };
+
+    const sizeSummaryText = () => {
+      const size = canonicalHistorySize(activeTier, activeWeight);
+      const parts = [formatTargetSizeLabel(size.tier, size.weight)];
+      if (currentVariant) {
+        parts.push(`Now ${formatPrice(currentVariant.priceNumber)}`);
+        parts.push(currentVariant.available ? 'In stock' : 'Out of stock');
+      }
+      return parts.join(' · ');
+    };
+
+    const syncPriceTargetUi = () => {
+      if (!priceTargetForm) return;
+      const target = readCurrentTarget();
+      if (priceTargetInput && document.activeElement !== priceTargetInput) {
+        priceTargetInput.value = target ? (target.target / 100).toFixed(2) : '';
+      }
+      if (priceTargetSet) priceTargetSet.textContent = target ? 'Update Target' : 'Set Target';
+      if (priceTargetClear) priceTargetClear.hidden = !target;
+      if (targetSizeEl) targetSizeEl.textContent = sizeSummaryText();
+      if (targetStatusEl) {
+        const state = !target ? 'off' : target.armed ? 'armed' : 'sent';
+        targetStatusEl.textContent = state === 'off' ? 'Off' : state === 'armed' ? 'Armed' : 'Alert sent';
+        targetStatusEl.classList.toggle('is-off', state === 'off');
+        targetStatusEl.classList.toggle('is-armed', state === 'armed');
+        targetStatusEl.classList.toggle('is-sent', state === 'sent');
+      }
+      if (!priceTargetNote) return;
+      if (!target) {
+        priceTargetNote.textContent = 'Get an Ntfy alert when this size drops to your price. Alerts send while this page is open.';
+        return;
+      }
+      const priceText = formatPrice(target.target / 100);
+      let note = target.armed
+        ? `Alert when the price drops to ${priceText} or less. Alerts send while this page is open.`
+        : `Alert sent at ${priceText} or less. It arms again when the price goes back above ${priceText}, or when you set a new target.`;
+      if (!buildTargetNotificationConfig()) {
+        note += ' Set up an Ntfy topic or email in Settings to get alerts.';
+      }
+      priceTargetNote.textContent = note;
+    };
+
+    const syncWatchUi = () => {
+      const watch = readCurrentWatch();
+      watchToggles.forEach(toggle => {
+        toggle.checked = !!(watch && watch[toggle.dataset.watchToggle]);
+      });
+    };
+
+    const syncNtfyChannelUi = () => {
+      const config = buildTargetNotificationConfig();
+      const appOn = !!(config && config.ntfyAppEnabled);
+      const emailOn = !!(config && config.ntfyEmailEnabled);
+      if (channelAppEl) {
+        channelAppEl.textContent = appOn ? 'On' : 'Off';
+        channelAppEl.classList.toggle('is-on', appOn);
+      }
+      if (channelEmailEl) {
+        channelEmailEl.textContent = emailOn ? 'On' : 'Off';
+        channelEmailEl.classList.toggle('is-on', emailOn);
+      }
+      if (channelNoteEl) {
+        channelNoteEl.textContent = appOn || emailOn
+          ? 'Alerts send while this page is open.'
+          : 'No Ntfy channel is set up yet. Add an Ntfy topic or email in Settings to get alerts.';
+      }
+    };
+
+    const setHistoryMessage = (kind, statusLabel, message, withRetry = false) => {
+      const statusEl = kind === 'price' ? priceHistoryStatus : stockHistoryStatus;
+      const contentEl = kind === 'price' ? priceHistoryContent : stockHistoryContent;
+      if (statusEl) statusEl.textContent = statusLabel;
+      if (!contentEl) return;
+      contentEl.innerHTML = `<p class="price-history-message">${escapeHtml(message)}</p>` +
+        (withRetry ? '<button type="button" class="coa-retry" data-history-retry>Try again</button>' : '');
+      const retry = $('[data-history-retry]', contentEl);
+      if (retry) retry.addEventListener('click', () => {
+        priceHistoryStore.status = 'idle';
+        priceHistoryStore.fetchedAt = 0;
+        drawHistoryPanel(kind);
+      });
+    };
+
+    const drawHistoryPanel = kind => {
+      const isPrice = kind === 'price';
+      const contentEl = isPrice ? priceHistoryContent : stockHistoryContent;
+      const statusEl = isPrice ? priceHistoryStatus : stockHistoryStatus;
+      if (!contentEl) return;
+      const token = isPrice ? ++priceHistoryDrawToken : ++stockHistoryDrawToken;
+      const isCurrent = () => token === (isPrice ? priceHistoryDrawToken : stockHistoryDrawToken) && document.contains(contentEl);
+      const thing = isPrice ? 'price' : 'stock';
+
+      if ((priceHistoryStore.status === 'idle' || priceHistoryStore.status === 'loading') && !priceHistoryStore.data) {
+        if (statusEl) statusEl.textContent = 'Loading…';
+        contentEl.innerHTML = `<div class="coa-loading" role="status"><span class="coa-spinner" aria-hidden="true"></span><span>Loading hourly ${thing} history…</span></div>`;
+        loadPriceHistory().then(() => {
+          if (isCurrent()) drawHistoryPanel(kind);
+        });
+        return;
+      }
+      if (!priceHistoryStore.data) {
+        if (priceHistoryStore.status === 'empty') {
+          setHistoryMessage(kind, 'History', `No ${thing} history yet. The hourly GitHub check adds the first points when it runs.`);
+        } else {
+          setHistoryMessage(kind, 'History', `${isPrice ? 'Price' : 'Stock'} history is unavailable right now.`, true);
+        }
+        return;
+      }
+
+      const history = priceHistoryStore.data;
+      const line = getPriceHistoryLine(history, product.handle, activeTier, activeWeight);
+      if (statusEl) {
+        statusEl.textContent = history.updatedMs
+          ? `Hourly check · Updated ${formatHistoryUpdated(history.updatedMs)}`
+          : 'Hourly GitHub check';
+      }
+      const canonicalSize = canonicalHistorySize(activeTier, activeWeight);
+      const sizeLabel = formatTargetSizeLabel(canonicalSize.tier, canonicalSize.weight);
+      const target = readCurrentTarget();
+      const model = line ? buildPriceHistoryModel(history, line, {
+        nowMs: Date.now(),
+        rangeDays: priceHistoryRangeDays,
+        targetCents: target ? target.target : 0
+      }) : null;
+      if (!model) {
+        contentEl.innerHTML = `<p class="price-history-message">No ${thing} history for ${escapeHtml(sizeLabel)} yet.</p>`;
+        return;
+      }
+
+      const rangeLabel = priceHistoryRangeDays === 365 ? 'the last year' : `the last ${priceHistoryRangeDays} days`;
+      const chartWidth = Math.max(contentEl.clientWidth || 0, 240);
+      const chart = isPrice
+        ? renderPriceHistoryChart(model, chartWidth, rangeLabel)
+        : renderStockHistoryChart(model, chartWidth, rangeLabel);
+      if (!chart) {
+        contentEl.innerHTML = `<p class="price-history-message">No stock history for ${escapeHtml(sizeLabel)} yet.</p>`;
+        return;
+      }
+
+      if (isPrice) {
+        const lowTitle = `Lowest in this range: ${formatPrice(model.low / 100)}${model.lowTime ? ` on ${formatHistoryDate(model.lowTime)}` : ''}`;
+        const highTitle = `Highest in this range: ${formatPrice(model.high / 100)}${model.highTime ? ` on ${formatHistoryDate(model.highTime)}` : ''}`;
+        const targetRowHtml = target
+          ? `<p class="history-target-row"><span class="history-target-text">Target ${escapeHtml(formatPrice(target.target / 100))}${target.armed ? '' : ' · alert sent'}</span><button type="button" class="history-link-btn" data-open-tab="ntfy">Edit in Ntfy Settings</button></p>`
+          : `<p class="history-target-row"><span class="history-target-text">No target price set.</span><button type="button" class="history-link-btn" data-open-tab="ntfy">Set a target in Ntfy Settings</button></p>`;
+        contentEl.innerHTML = `
+          <div class="price-chart-wrap">
+            ${chart.html}
+            <div class="price-chart-tooltip" data-history-tooltip hidden></div>
+          </div>
+          <div class="history-stats price-history-stats">
+            <div class="price-stat" title="${escapeHtml(lowTitle)}">
+              <span class="price-stat-label">Low</span>
+              <span class="price-stat-value">${escapeHtml(formatPrice(model.low / 100))}</span>
+              <span class="price-stat-meta">${escapeHtml(model.lowTime ? formatHistoryDate(model.lowTime) : '—')}</span>
+            </div>
+            <div class="price-stat" title="${escapeHtml(highTitle)}">
+              <span class="price-stat-label">High</span>
+              <span class="price-stat-value">${escapeHtml(formatPrice(model.high / 100))}</span>
+              <span class="price-stat-meta">${escapeHtml(model.highTime ? formatHistoryDate(model.highTime) : '—')}</span>
+            </div>
+            <div class="price-stat">
+              <span class="price-stat-label">Last</span>
+              <span class="price-stat-value">${escapeHtml(formatPrice(model.last / 100))}</span>
+              <span class="price-stat-meta">Latest</span>
+            </div>
+          </div>
+          ${targetRowHtml}`;
+      } else {
+        const stockNowText = model.currentStock === 1 ? 'In stock' : model.currentStock === 0 ? 'Out of stock' : 'Unknown';
+        let stockNowMeta = 'Stock history starts soon';
+        if (model.currentStock === 0 || model.currentStock === 1) {
+          stockNowMeta = model.stockSince ? `Since ${formatHistoryDate(model.stockSince)}` : 'Tracked now';
+        }
+        const outValue = model.outPercent === null ? '—' : `${model.outPercent}%`;
+        const outMeta = model.outPercent === null ? 'Tracked time unknown' : 'of tracked time';
+        const changesValue = String(model.stockChangeCount);
+        const changesMeta = 'in this range';
+        const eventsHtml = model.recentStockEvents.length
+          ? `<div class="stock-recent">
+              <h5 class="stock-recent-title">Recent stock activity</h5>
+              <ul class="stock-event-list">${model.recentStockEvents.map(event =>
+                `<li class="stock-event"><span class="stock-event-dot ${event.state === 1 ? 'is-in' : 'is-out'}" aria-hidden="true"></span><span class="stock-event-label">${event.state === 1 ? 'Back in stock' : 'Out of stock'}</span><span class="stock-event-date">${escapeHtml(formatHistoryDate(event.time))}</span></li>`).join('')}</ul>
+            </div>`
+          : '';
+        contentEl.innerHTML = `
+          <div class="price-chart-wrap">
+            ${chart.html}
+            <div class="price-chart-tooltip" data-history-tooltip hidden></div>
+          </div>
+          <div class="history-stats stock-history-stats">
+            <div class="price-stat">
+              <span class="price-stat-label">Now</span>
+              <span class="price-stat-value">${escapeHtml(stockNowText)}</span>
+              <span class="price-stat-meta">${escapeHtml(stockNowMeta)}</span>
+            </div>
+            <div class="price-stat">
+              <span class="price-stat-label">Out of stock</span>
+              <span class="price-stat-value">${escapeHtml(outValue)}</span>
+              <span class="price-stat-meta">${escapeHtml(outMeta)}</span>
+            </div>
+            <div class="price-stat">
+              <span class="price-stat-label">Stock changes</span>
+              <span class="price-stat-value">${escapeHtml(changesValue)}</span>
+              <span class="price-stat-meta">${escapeHtml(changesMeta)}</span>
+            </div>
+          </div>
+          <div class="stock-legend-row">
+            <span class="stock-legend"><span class="stock-legend-dot is-in" aria-hidden="true"></span>In stock</span>
+            <span class="stock-legend"><span class="stock-legend-dot is-out" aria-hidden="true"></span>Out of stock</span>
+            <span class="stock-legend-note">Share of tracked time in stock</span>
+          </div>
+          ${eventsHtml}`;
+      }
+
+      bindHistoryChartHover(contentEl, chart, model, kind);
+      const tabLink = $('[data-open-tab="ntfy"]', contentEl);
+      if (tabLink) tabLink.addEventListener('click', () => activateProductTab('ntfy', { scroll: true }));
+    };
+
+    const syncHistoryRangeUi = () => {
+      historyRangeButtons.forEach(button => {
+        const active = Number(button.dataset.rangeDays) === priceHistoryRangeDays;
+        button.classList.toggle('active', active);
+        button.setAttribute('aria-pressed', String(active));
+      });
+    };
+
+    const activateProductTab = (name, options = {}) => {
+      if (!TAB_NAMES.includes(name)) return;
+      const changed = name !== activeTab;
+      activeTab = name;
+      productDetailsTab = name;
+      tabButtons.forEach(button => {
+        const selected = button.dataset.productTab === name;
+        button.classList.toggle('active', selected);
+        button.setAttribute('aria-selected', String(selected));
+        button.tabIndex = selected ? 0 : -1;
+      });
+      tabPanels.forEach(panel => {
+        panel.hidden = panel.dataset.productPanel !== name;
+      });
+      syncHistoryRangeUi();
+      if (name === 'ntfy') {
+        syncPriceTargetUi();
+        syncWatchUi();
+        syncNtfyChannelUi();
+      }
+      if (!document.contains(tabsRoot)) return;
+      if (isHistoryTab(name)) drawHistoryPanel(name);
+      if (options.focus) {
+        const button = tabButtons.find(item => item.dataset.productTab === name);
+        if (button) button.focus();
+      }
+      if (changed && options.scroll !== false) body.scrollTop = 0;
+      window.requestAnimationFrame(() => {
+        if (document.contains(tabsRoot)) syncProductModalMedia();
+      });
+    };
+
+    tabButtons.forEach(button => button.addEventListener('click', () => {
+      activateProductTab(button.dataset.productTab);
+    }));
+    if (tabBar) {
+      tabBar.addEventListener('keydown', event => {
+        const current = event.target.closest('.product-tab');
+        if (!current) return;
+        const index = TAB_NAMES.indexOf(current.dataset.productTab);
+        if (index < 0) return;
+        let nextIndex = -1;
+        if (event.key === 'ArrowRight') nextIndex = (index + 1) % TAB_NAMES.length;
+        else if (event.key === 'ArrowLeft') nextIndex = (index - 1 + TAB_NAMES.length) % TAB_NAMES.length;
+        else if (event.key === 'Home') nextIndex = 0;
+        else if (event.key === 'End') nextIndex = TAB_NAMES.length - 1;
+        if (nextIndex < 0) return;
+        event.preventDefault();
+        activateProductTab(TAB_NAMES[nextIndex], { focus: true });
+      });
+    }
+
+    historyRangeButtons.forEach(button => button.addEventListener('click', () => {
+      const days = Number(button.dataset.rangeDays);
+      if (!PRICE_HISTORY_RANGES.some(range => range.days === days) || days === priceHistoryRangeDays) return;
+      priceHistoryRangeDays = days;
+      syncHistoryRangeUi();
+      if (isHistoryTab(activeTab) && document.contains(tabsRoot)) drawHistoryPanel(activeTab);
+    }));
+
+    if (priceTargetForm) {
+      priceTargetForm.addEventListener('submit', event => {
+        event.preventDefault();
+        const value = priceTargetInput ? parseFloat(priceTargetInput.value) : NaN;
+        const cents = Math.round(value * 100);
+        if (!Number.isFinite(value) || !Number.isInteger(cents) || cents <= 0 || cents > MAX_PRICE_TARGET_CENTS) {
+          showToast('Enter a target price above $0.');
+          if (priceTargetInput) priceTargetInput.focus();
+          return;
+        }
+        const size = canonicalHistorySize(activeTier, activeWeight);
+        const existing = readPriceTargets().find(item =>
+          item.handle === product.handle && item.tier === size.tier && item.weight === size.weight);
+        // Saving the same value again does not arm an alert that already fired, so a
+        // double click cannot send the same alert twice. A new value arms it again.
+        if (existing && existing.target === cents) {
+          syncPriceTargetUi();
+          showToast(`Target unchanged: ${formatTargetSizeLabel(size.tier, size.weight)} at ${formatPrice(cents / 100)} or less.`);
+          evaluateProductAlerts(state.products).then(() => {
+            if (document.contains(tabsRoot)) { syncPriceTargetUi(); if (activeTab === 'price') drawHistoryPanel('price'); }
+          }).catch(error => console.warn('Target price check failed:', error));
+          return;
+        }
+        updatePriceTarget(product.handle, size.tier, size.weight, () => ({
+          handle: product.handle,
+          tier: size.tier,
+          weight: size.weight,
+          target: cents,
+          armed: true
+        }));
+        const channelReady = !!buildTargetNotificationConfig();
+        syncPriceTargetUi();
+        showToast(channelReady
+          ? `Target set: ${formatTargetSizeLabel(size.tier, size.weight)} at ${formatPrice(cents / 100)} or less.`
+          : 'Target saved. Set up an Ntfy topic or email in Settings to get alerts.');
+        evaluateProductAlerts(state.products).then(() => {
+          if (document.contains(tabsRoot)) { syncPriceTargetUi(); if (activeTab === 'price') drawHistoryPanel('price'); }
+        }).catch(error => console.warn('Target price check failed:', error));
+      });
+      if (priceTargetClear) {
+        priceTargetClear.addEventListener('click', () => {
+          const size = canonicalHistorySize(activeTier, activeWeight);
+          updatePriceTarget(product.handle, size.tier, size.weight, () => null);
+          syncPriceTargetUi();
+          showToast('Target alert removed.');
+        });
+      }
+    }
+
+    watchToggles.forEach(toggle => toggle.addEventListener('change', () => {
+      const key = toggle.dataset.watchToggle;
+      const size = canonicalHistorySize(activeTier, activeWeight);
+      const checked = toggle.checked;
+      updateNtfyWatch(product.handle, size.tier, size.weight, current => {
+        const base = current || {
+          handle: product.handle,
+          tier: size.tier,
+          weight: size.weight,
+          backInStock: false,
+          priceDrop: false,
+          lastAvailable: null,
+          lastPrice: null
+        };
+        const next = { ...base, [key]: checked };
+        if (checked && currentVariant) {
+          // Turning a switch on starts that alert from the current state, so only later
+          // changes alert. The other switch keeps its saved baseline.
+          if (key === 'backInStock') next.lastAvailable = currentVariant.available === true;
+          if (key === 'priceDrop') next.lastPrice = Math.round(currentVariant.priceNumber * 100);
+        }
+        return next;
+      });
+      syncWatchUi();
+      const sizeLabel = formatTargetSizeLabel(size.tier, size.weight);
+      const alertName = key === 'backInStock' ? 'Back-in-stock alert' : 'Price drop alert';
+      if (!checked) {
+        showToast(`${alertName} off for ${sizeLabel}.`);
+      } else if (!buildTargetNotificationConfig()) {
+        showToast(`${alertName} on for ${sizeLabel}. Set up an Ntfy topic or email in Settings to get alerts.`);
+      } else {
+        showToast(`${alertName} on for ${sizeLabel}.`);
+      }
+    }));
+
+    if (openNotificationSettingsBtn) {
+      openNotificationSettingsBtn.addEventListener('click', () => {
+        closeModal(modal);
+        openSettingsModal();
+        const settingsModal = $('#settings-modal');
+        if (settingsModal) {
+          activateSettingsTab(settingsModal, 'notifications');
+          activateNotifTypeTab(settingsModal, 'ntfy');
+        }
+      });
+    }
+
+    const stopHistoryResize = () => window.removeEventListener('resize', onHistoryResize);
+    const onHistoryResize = () => {
+      if (!document.contains(tabsRoot)) {
+        stopHistoryResize();
+        if (activePriceHistoryResizeCleanup === stopHistoryResize) activePriceHistoryResizeCleanup = null;
+        return;
+      }
+      if (historyResizeFrame !== null) return;
+      historyResizeFrame = window.requestAnimationFrame(() => {
+        historyResizeFrame = null;
+        if (isHistoryTab(activeTab) && document.contains(tabsRoot)) drawHistoryPanel(activeTab);
+      });
+    };
+    if (activePriceHistoryResizeCleanup) activePriceHistoryResizeCleanup();
+    window.addEventListener('resize', onHistoryResize);
+    activePriceHistoryResizeCleanup = stopHistoryResize;
 
     let currentVariant = null;
     let currentImageSrc = '';
@@ -1960,6 +3489,13 @@
           setTimeout(applyImage, 120);
         }
       }
+
+      syncPriceTargetUi();
+      syncWatchUi();
+      syncNtfyChannelUi();
+      // History tabs draw after the dialog opens (see the open sequence below), so the
+      // first chart uses the real panel width.
+      if (isHistoryTab(activeTab) && modal.classList.contains('open') && document.contains(tabsRoot)) drawHistoryPanel(activeTab);
     };
 
     tierTabsEl.addEventListener('click', event => {
@@ -2002,7 +3538,14 @@
     } else {
       openModal(modal);
     }
+    activateProductTab(activeTab, { scroll: false });
     syncProductModalMedia();
+    // The first draw runs before the dialog is visible, so redraw at its real width.
+    window.requestAnimationFrame(() => {
+      if (!document.contains(tabsRoot)) return;
+      syncProductModalMedia();
+      if (isHistoryTab(activeTab)) drawHistoryPanel(activeTab);
+    });
 
     if (coaPanel && description.coaUrl) {
       loadCoaPanel(coaPanel, description.coaUrl, data => {
@@ -3782,7 +5325,7 @@
      Settings modal
      ------------------------------------------------------------------------ */
 
-  let testCooldown = false;
+  const testCooldowns = new Set();
 
   function setChipValues(container, values) {
     if (!container) return;
@@ -3939,34 +5482,32 @@
 🕒 Updated: ${new Date().toLocaleString()}`;
   }
 
-  async function testNotifications() {
-    if (testCooldown) return;
-    const button = $('#test-ntfy');
-    if (!button) return;
+  async function testNotifications(channel, button) {
+    if (!button || testCooldowns.has(channel)) return;
+    const topic = $('#ntfy-topic') ? $('#ntfy-topic').value.trim() : '';
+    const email = $('#ntfy-email') ? $('#ntfy-email').value.trim() : '';
+    const server = $('#ntfy-server') && $('#ntfy-server').value.trim() ? $('#ntfy-server').value.trim() : DEFAULT_SETTINGS.ntfyServer;
+    const isEmail = channel === 'email';
 
-    const config = {
-      ntfyAppEnabled: $('#ntfy-enabled') ? $('#ntfy-enabled').checked : false,
-      ntfyEmailEnabled: $('#email-enabled') ? $('#email-enabled').checked : false,
-      ntfyTopic: $('#ntfy-topic') ? $('#ntfy-topic').value.trim() : '',
-      ntfyServer: $('#ntfy-server') && $('#ntfy-server').value.trim() ? $('#ntfy-server').value.trim() : DEFAULT_SETTINGS.ntfyServer,
-      ntfyEmail: $('#ntfy-email') ? $('#ntfy-email').value.trim() : ''
-    };
-
-    if (!config.ntfyAppEnabled && !config.ntfyEmailEnabled) {
-      showToast('Enable app or email notifications first.');
-      return;
-    }
-    if (config.ntfyAppEnabled && !config.ntfyTopic) {
+    if (!isEmail && !topic) {
       showToast('Enter an Ntfy topic first.');
       return;
     }
-    if (config.ntfyEmailEnabled && !config.ntfyEmail) {
-      showToast('Enter an email address first.');
+    if (isEmail && !isValidNtfyEmail(email)) {
+      showToast('Enter a valid email address first.');
       return;
     }
 
+    const config = {
+      ntfyAppEnabled: !isEmail,
+      ntfyEmailEnabled: isEmail,
+      ntfyTopic: isEmail ? '' : topic,
+      ntfyServer: server,
+      ntfyEmail: isEmail ? email : ''
+    };
+
     const originalText = button.textContent;
-    testCooldown = true;
+    testCooldowns.add(channel);
     button.disabled = true;
     button.textContent = 'Sending...';
 
@@ -3976,18 +5517,14 @@
     } catch (error) {
       console.error('Test notification failed:', error);
       button.textContent = 'Error Sending';
-      const checks = [];
-      if (config.ntfyAppEnabled) checks.push('Ntfy topic');
-      if (config.ntfyEmailEnabled) checks.push('email address');
-      checks.push('Ntfy server');
-      const checkList = checks.length > 2 ? `${checks.slice(0, -1).join(', ')} and ${checks[checks.length - 1]}` : checks.join(' and ');
-      showToast(`Test notification failed. Check your ${checkList}.`);
+      const checks = [isEmail ? 'email address' : 'Ntfy topic', 'Ntfy server'];
+      showToast(`Test notification failed. Check your ${checks.join(' and ')}.`);
     }
 
     setTimeout(() => {
       button.disabled = false;
       button.textContent = originalText;
-      testCooldown = false;
+      testCooldowns.delete(channel);
     }, 5000);
   }
 
@@ -4048,25 +5585,112 @@
     if (!found) buttons[0].tabIndex = 0;
   }
 
+  // Appearance choices stay in a draft until Save Settings is clicked. The preview follows
+  // the draft, while the rest of the page keeps the saved Colors, Theme and layout.
+  let appearanceDraft = null;
+
+  function ensureAppearanceDraft() {
+    if (!appearanceDraft) {
+      appearanceDraft = {
+        theme: currentSettings.theme || 'red',
+        design: currentSettings.design || 'classic',
+        layout: currentSettings.layout || 'classic'
+      };
+    }
+    return appearanceDraft;
+  }
+
+  // The preview is a small page mock: top bar, filter bar or side rail, heading, filter
+  // controls, a tier group with product cards, and the floating cart. CSS classes swap the
+  // layout and theme shapes; preview-color-* classes supply the Colors variables.
+  function renderAppearancePreview() {
+    const preview = $('#appearance-preview');
+    if (!preview || preview.children.length) return;
+    preview.innerHTML = `
+      <div class="ap-bar">
+        <span class="ap-brand">Lit<span>Farms</span></span>
+        <span class="ap-nav"><span class="ap-nav-item active">Flower</span><span class="ap-nav-item">Merchandise</span></span>
+        <span class="ap-bar-pill">Next check 4:32</span>
+        <span class="ap-bar-icon" aria-hidden="true"></span>
+        <span class="ap-bar-icon ap-bar-icon-cart" aria-hidden="true"></span>
+      </div>
+      <div class="ap-body">
+        <aside class="ap-rail">
+          <div class="ap-rail-head">
+            <span class="ap-rail-brand">Lit<span>Farms</span></span>
+            <span class="ap-rail-nav">
+              <span class="ap-rail-link active">Flower</span>
+              <span class="ap-rail-link">Merchandise</span>
+            </span>
+            <span class="ap-rail-pill">Next check 4:32</span>
+          </div>
+          <div class="ap-rail-filters">
+            <span class="ap-rail-title">Filters</span>
+            <span class="ap-rail-search">Search flower...</span>
+            <span class="ap-rail-select">All Tiers</span>
+            <span class="ap-rail-select">All Types</span>
+            <span class="ap-rail-select">Name A&ndash;Z</span>
+            <span class="ap-rail-select">View Options</span>
+          </div>
+        </aside>
+        <div class="ap-content">
+          <div class="ap-page-head">
+            <div class="ap-page-titles">
+              <span class="ap-eyebrow">Lab tested &middot; Total THC compliant</span>
+              <span class="ap-title">THC Compliant Flower</span>
+            </div>
+            <span class="ap-count">Showing 50 products</span>
+          </div>
+          <div class="ap-filters">
+            <span class="ap-search">Search flower...</span>
+            <span class="ap-chip ap-chip-active">All Tiers</span>
+            <span class="ap-chip">All Types</span>
+            <span class="ap-chip">Name A&ndash;Z</span>
+            <span class="ap-chip">View Options</span>
+          </div>
+          <div class="ap-group">
+            <div class="ap-group-head">
+              <span class="ap-group-name">Supreme</span>
+              <span class="ap-group-meta">16 products</span>
+            </div>
+            <div class="ap-cards">
+              <div class="ap-card">
+                <div class="ap-card-media"><span class="ap-tier-badge">Hybrid</span></div>
+                <span class="ap-card-title">Bear Force One</span>
+                <span class="ap-card-meta">Supreme &middot; 28G</span>
+                <span class="ap-card-foot"><span class="ap-card-price">$99.99</span><span class="ap-card-btn">Add to Cart</span></span>
+              </div>
+              <div class="ap-card">
+                <div class="ap-card-media"><span class="ap-tier-badge is-indica">Indica</span></div>
+                <span class="ap-card-title">Black Runtz</span>
+                <span class="ap-card-meta">Supreme &middot; 28G</span>
+                <span class="ap-card-foot"><span class="ap-card-price">$119.99</span><span class="ap-card-btn">Add to Cart</span></span>
+              </div>
+            </div>
+          </div>
+          <span class="ap-cart">Cart &middot; 2</span>
+        </div>
+      </div>`;
+  }
+
   function updateAppearancePreview() {
     const preview = $('#appearance-preview');
     if (!preview) return;
-    const design = DESIGNS.includes(currentSettings.design) ? currentSettings.design : 'classic';
-    const layout = LAYOUTS.includes(currentSettings.layout) ? currentSettings.layout : 'classic';
-    preview.className = `appearance-preview preview-theme-${design} preview-layout-${layout}`;
+    const draft = ensureAppearanceDraft();
+    const theme = THEMES.includes(draft.theme) ? draft.theme : 'red';
+    const design = DESIGNS.includes(draft.design) ? draft.design : 'classic';
+    const layout = LAYOUTS.includes(draft.layout) ? draft.layout : 'classic';
+    const meta = THEME_META[theme] || {};
+    preview.className = `appearance-preview preview-color-${theme}${meta.light ? ' preview-light' : ''} preview-theme-${design} preview-layout-${layout}`;
   }
 
   function syncAppearanceControls() {
-    setPickerValue($('#theme-picker'), currentSettings.theme);
-    setPickerValue($('#design-picker'), currentSettings.design);
-    setPickerValue($('#layout-picker'), currentSettings.layout);
+    renderAppearancePreview();
+    const draft = ensureAppearanceDraft();
+    setPickerValue($('#theme-picker'), draft.theme);
+    setPickerValue($('#design-picker'), draft.design);
+    setPickerValue($('#layout-picker'), draft.layout);
     updateAppearancePreview();
-  }
-
-  function getPickerValue(picker, fallback) {
-    if (!picker) return fallback;
-    const active = $('[role="radio"][aria-checked="true"]', picker);
-    return active && active.dataset.value ? active.dataset.value : fallback;
   }
 
   function selectAppearanceOption(picker, button) {
@@ -4074,8 +5698,11 @@
     const value = button.dataset.value;
     if (!value) return;
     setPickerValue(picker, value);
-    // Saves through the normal settings path, so the page and preview update at once.
-    autoSaveSettingsFromForm();
+    const draft = ensureAppearanceDraft();
+    if (picker.id === 'theme-picker' && THEMES.includes(value)) draft.theme = value;
+    else if (picker.id === 'design-picker' && DESIGNS.includes(value)) draft.design = value;
+    else if (picker.id === 'layout-picker' && LAYOUTS.includes(value)) draft.layout = value;
+    updateAppearancePreview();
   }
 
   function initAppearancePickers(modal) {
@@ -4123,76 +5750,157 @@
     return true;
   }
 
-  // The App & Email Setup fold opens when App or Email notifications are on. Its badge
-  // shows whether the section is in use while the fold is closed.
-  function syncAppEmailSetupFold(forceOpen = false) {
-    const fold = $('#app-email-setup');
-    if (!fold) return;
-    const appOn = $('#ntfy-enabled') ? $('#ntfy-enabled').checked : !!currentSettings.ntfyAppEnabled;
-    const emailOn = $('#email-enabled') ? $('#email-enabled').checked : !!currentSettings.ntfyEmailEnabled;
-    const state = $('#app-email-setup-state');
-    if (state) {
-      const active = appOn || emailOn;
-      state.textContent = active ? 'On' : 'Optional';
-      state.classList.toggle('is-on', active);
+  // Notification panels: In-Browser and Ntfy at the top, then Ntfy App, Ntfy Email,
+  // Flower Filters, and Specific Products inside the Ntfy panel.
+  function activateNotifTypeTab(modal, name) {
+    const tabs = $$('[data-notif-type-tab]', modal);
+    if (!tabs.some(tab => tab.dataset.notifTypeTab === name)) return false;
+    tabs.forEach(tab => {
+      const isActive = tab.dataset.notifTypeTab === name;
+      tab.classList.toggle('active', isActive);
+      tab.setAttribute('aria-selected', String(isActive));
+      tab.tabIndex = isActive ? 0 : -1;
+    });
+    $$('[data-notif-type-panel]', modal).forEach(panel => {
+      const isActive = panel.dataset.notifTypePanel === name;
+      panel.classList.toggle('active', isActive);
+      panel.hidden = !isActive;
+    });
+    return true;
+  }
+
+  function activateNtfySettingsTab(modal, name) {
+    const tabs = $$('[data-ntfy-tab]', modal);
+    if (!tabs.some(tab => tab.dataset.ntfyTab === name)) return false;
+    tabs.forEach(tab => {
+      const isActive = tab.dataset.ntfyTab === name;
+      tab.classList.toggle('active', isActive);
+      tab.setAttribute('aria-selected', String(isActive));
+      tab.tabIndex = isActive ? 0 : -1;
+    });
+    $$('[data-ntfy-panel]', modal).forEach(panel => {
+      const isActive = panel.dataset.ntfyPanel === name;
+      panel.classList.toggle('active', isActive);
+      panel.hidden = !isActive;
+    });
+    return true;
+  }
+
+  // Status labels follow the setup: a Ntfy channel turns on when its field is filled in,
+  // and clean read mode turns off the in-browser event switches.
+  function syncNotificationStates() {
+    const browserToggle = $('#browser-notifications-enabled');
+    const cleanToggle = $('#browser-clean-read');
+    const browserOn = browserToggle ? browserToggle.checked : currentSettings.browserNotificationsEnabled !== false;
+    const cleanRead = cleanToggle ? cleanToggle.checked : currentSettings.browserCleanRead !== false;
+    const topic = $('#ntfy-topic') ? $('#ntfy-topic').value.trim() : (currentSettings.ntfyTopic || '').trim();
+    const email = $('#ntfy-email') ? $('#ntfy-email').value.trim() : (currentSettings.ntfyEmail || '').trim();
+    const appOn = !!topic;
+    const emailOn = isValidNtfyEmail(email);
+
+    const setStatePill = (selector, text, on) => {
+      const el = $(selector);
+      if (!el) return;
+      el.textContent = text;
+      el.classList.toggle('is-on', on);
+    };
+    setStatePill('[data-notif-type-state="browser"]', browserOn ? 'On' : 'Off', browserOn);
+    const ntfyCount = (appOn ? 1 : 0) + (emailOn ? 1 : 0);
+    setStatePill('[data-notif-type-state="ntfy"]', ntfyCount === 2 ? 'App + Email' : ntfyCount === 1 ? 'On' : 'Off', ntfyCount > 0);
+
+    const setChannelStatus = (channel, on, onText, offText) => {
+      const line = $(`[data-channel-status="${channel}"]`);
+      const textEl = $(`[data-channel-status-text="${channel}"]`);
+      if (line) line.classList.toggle('is-on', on);
+      if (textEl) textEl.textContent = on ? onText : offText;
+    };
+    setChannelStatus('app', appOn,
+      `App alerts are on. They send to topic "${topic}".`,
+      'App alerts are off. Add an Ntfy topic to turn them on.');
+    setChannelStatus('email', emailOn,
+      `Email alerts are on. They send to ${email}.`,
+      'Email alerts are off. Add an email address to turn them on.');
+
+    const eventGroup = $('#browser-event-toggles');
+    if (eventGroup) {
+      eventGroup.classList.toggle('is-overridden', cleanRead);
+      $$('input[type="checkbox"]', eventGroup).forEach(input => { input.disabled = cleanRead; });
     }
-    if (forceOpen) fold.open = true;
   }
 
   function populateSettingsForm() {
     const intervalInput = $('#check-interval');
     const performanceToggle = $('#performance-mode');
-    const browserNotificationsToggle = $('#browser-notifications-enabled');
     if (intervalInput) intervalInput.value = currentSettings.checkInterval;
     if (performanceToggle) performanceToggle.checked = !!currentSettings.performanceMode;
-    if (browserNotificationsToggle) browserNotificationsToggle.checked = currentSettings.browserNotificationsEnabled !== false;
 
-    const ntfyEnabled = $('#ntfy-enabled');
-    const emailEnabled = $('#email-enabled');
     const topicInput = $('#ntfy-topic');
     const emailInput = $('#ntfy-email');
     const serverInput = $('#ntfy-server');
-    if (ntfyEnabled) ntfyEnabled.checked = !!currentSettings.ntfyAppEnabled;
-    if (emailEnabled) emailEnabled.checked = !!currentSettings.ntfyEmailEnabled;
     if (topicInput) topicInput.value = currentSettings.ntfyTopic || '';
     if (emailInput) emailInput.value = currentSettings.ntfyEmail || '';
     if (serverInput) serverInput.value = currentSettings.ntfyServer || DEFAULT_SETTINGS.ntfyServer;
-    const appEmailFold = $('#app-email-setup');
-    if (appEmailFold) appEmailFold.open = !!(currentSettings.ntfyAppEnabled || currentSettings.ntfyEmailEnabled);
-    syncAppEmailSetupFold();
 
-    const notifyNew = $('#notify-new');
-    const notifyStock = $('#notify-stock');
-    const notifyRemoved = $('#notify-removed');
-    if (notifyNew) notifyNew.checked = currentSettings.notifyNew;
-    if (notifyStock) notifyStock.checked = currentSettings.notifyStock;
-    if (notifyRemoved) notifyRemoved.checked = currentSettings.notifyRemoved;
+    const setToggle = (selector, value) => {
+      const input = $(selector);
+      if (input) input.checked = value !== false;
+    };
+    setToggle('#browser-notifications-enabled', currentSettings.browserNotificationsEnabled);
+    setToggle('#browser-clean-read', currentSettings.browserCleanRead);
+    setToggle('#browser-notify-new', currentSettings.browserNotifyNew);
+    setToggle('#browser-notify-stock', currentSettings.browserNotifyStock);
+    setToggle('#browser-notify-removed', currentSettings.browserNotifyRemoved);
+    setToggle('#app-notify-new', currentSettings.appNotifyNew);
+    setToggle('#app-notify-stock', currentSettings.appNotifyStock);
+    setToggle('#app-notify-removed', currentSettings.appNotifyRemoved);
+    setToggle('#email-notify-new', currentSettings.emailNotifyNew);
+    setToggle('#email-notify-stock', currentSettings.emailNotifyStock);
+    setToggle('#email-notify-removed', currentSettings.emailNotifyRemoved);
 
     setChipValues($('#tier-chips'), currentSettings.notificationTiers);
     setChipValues($('#weight-chips'), currentSettings.notificationWeights);
     updateNotificationFilterSummaries();
+
+    // Opening the modal starts the appearance preview from the saved appearance choices.
+    appearanceDraft = {
+      theme: currentSettings.theme || 'red',
+      design: currentSettings.design || 'classic',
+      layout: currentSettings.layout || 'classic'
+    };
     syncAppearanceControls();
+    syncNotificationStates();
 
     renderSettingsProductList();
   }
 
-  function collectSettingsFromForm() {
-    const themeValue = getPickerValue($('#theme-picker'), currentSettings.theme || 'red');
-    const designValue = getPickerValue($('#design-picker'), currentSettings.design || 'classic');
-    const layoutValue = getPickerValue($('#layout-picker'), currentSettings.layout || 'classic');
+  // Appearance choices come from the draft only when Save Settings is clicked. Other
+  // controls autosave as you go and keep the saved appearance choices.
+  function collectSettingsFromForm(includeAppearance = false) {
+    const themeValue = includeAppearance && appearanceDraft ? appearanceDraft.theme : currentSettings.theme;
+    const designValue = includeAppearance && appearanceDraft ? appearanceDraft.design : currentSettings.design;
+    const layoutValue = includeAppearance && appearanceDraft ? appearanceDraft.layout : currentSettings.layout;
+    const isChecked = (selector, fallback) => {
+      const input = $(selector);
+      return input ? input.checked : fallback;
+    };
     return {
       checkInterval: Math.min(240, Math.max(1, parseInt($('#check-interval') ? $('#check-interval').value : '5', 10) || DEFAULT_SETTINGS.checkInterval)),
       notificationTiers: getChipValues($('#tier-chips')),
       notificationWeights: getChipValues($('#weight-chips')),
-      notifyNew: $('#notify-new') ? $('#notify-new').checked : true,
-      notifyStock: $('#notify-stock') ? $('#notify-stock').checked : true,
-      notifyRemoved: $('#notify-removed') ? $('#notify-removed').checked : true,
+      appNotifyNew: isChecked('#app-notify-new', true),
+      appNotifyStock: isChecked('#app-notify-stock', true),
+      appNotifyRemoved: isChecked('#app-notify-removed', true),
+      emailNotifyNew: isChecked('#email-notify-new', true),
+      emailNotifyStock: isChecked('#email-notify-stock', true),
+      emailNotifyRemoved: isChecked('#email-notify-removed', true),
+      browserNotifyNew: isChecked('#browser-notify-new', true),
+      browserNotifyStock: isChecked('#browser-notify-stock', true),
+      browserNotifyRemoved: isChecked('#browser-notify-removed', true),
+      browserCleanRead: isChecked('#browser-clean-read', true),
       // Keep saved choices when the product list is not loaded yet (for example, before the first fetch).
       specificProducts: $$('#product-select .product-select-item').length
         ? $$('#product-select input[type="checkbox"]:checked').map(box => box.value)
         : (currentSettings.specificProducts || []).slice(),
-      ntfyAppEnabled: $('#ntfy-enabled') ? $('#ntfy-enabled').checked : false,
-      ntfyEmailEnabled: $('#email-enabled') ? $('#email-enabled').checked : false,
       ntfyTopic: $('#ntfy-topic') ? $('#ntfy-topic').value.trim() : '',
       ntfyServer: $('#ntfy-server') && $('#ntfy-server').value.trim() ? $('#ntfy-server').value.trim() : DEFAULT_SETTINGS.ntfyServer,
       ntfyEmail: $('#ntfy-email') ? $('#ntfy-email').value.trim() : '',
@@ -4200,7 +5908,7 @@
       theme: THEMES.includes(themeValue) ? themeValue : 'red',
       design: DESIGNS.includes(designValue) ? designValue : 'classic',
       layout: LAYOUTS.includes(layoutValue) ? layoutValue : 'classic',
-      browserNotificationsEnabled: $('#browser-notifications-enabled') ? $('#browser-notifications-enabled').checked : true
+      browserNotificationsEnabled: isChecked('#browser-notifications-enabled', true)
     };
   }
 
@@ -4213,7 +5921,6 @@
     applyDesign(currentSettings.design);
     applyLayout(currentSettings.layout);
     applyPerformanceMode();
-    updateAppearancePreview();
     if (notificationsWereEnabled && currentSettings.browserNotificationsEnabled === false) clearBrowserNotifications();
 
     if (oldInterval !== currentSettings.checkInterval) rescheduleCountdown();
@@ -4222,13 +5929,16 @@
   // Each settings control saves as soon as it changes, so a page refresh keeps it.
   function autoSaveSettingsFromForm() {
     applySettings(collectSettingsFromForm());
+    syncNotificationStates();
   }
 
   function saveSettingsFromForm() {
     const modal = $('#settings-modal');
     if (!modal) return;
 
-    applySettings(collectSettingsFromForm());
+    // Save applies the appearance draft along with the other tabs.
+    applySettings(collectSettingsFromForm(true));
+    appearanceDraft = null;
     closeModal(modal);
     showToast('Settings saved');
   }
@@ -4270,6 +5980,30 @@
 
     // Appearance pickers
     initAppearancePickers(modal);
+
+    // Notification panel tabs: In-Browser / Ntfy, then the Ntfy tabs.
+    const notifTypeTabs = $$('[data-notif-type-tab]', modal);
+    notifTypeTabs.forEach(tab => tab.addEventListener('click', () => activateNotifTypeTab(modal, tab.dataset.notifTypeTab)));
+    const bindTabKeys = (bar, tabList, activate) => {
+      if (!bar) return;
+      bar.addEventListener('keydown', event => {
+        const keys = ['ArrowRight', 'ArrowLeft', 'Home', 'End'];
+        if (!keys.includes(event.key)) return;
+        const current = tabList.indexOf(document.activeElement);
+        if (current < 0) return;
+        event.preventDefault();
+        let next = current;
+        if (event.key === 'Home') next = 0;
+        else if (event.key === 'End') next = tabList.length - 1;
+        else next = (current + (event.key === 'ArrowRight' ? 1 : -1) + tabList.length) % tabList.length;
+        tabList[next].focus();
+        activate(tabList[next]);
+      });
+    };
+    bindTabKeys($('.notif-switcher', modal), notifTypeTabs, tab => activateNotifTypeTab(modal, tab.dataset.notifTypeTab));
+    const ntfyTabs = $$('[data-ntfy-tab]', modal);
+    ntfyTabs.forEach(tab => tab.addEventListener('click', () => activateNtfySettingsTab(modal, tab.dataset.ntfyTab)));
+    bindTabKeys($('.settings-subtabs', modal), ntfyTabs, tab => activateNtfySettingsTab(modal, tab.dataset.ntfyTab));
 
     // Filter chips
     $$('.filter-chips', modal).forEach(group => {
@@ -4322,12 +6056,10 @@
       });
     }
 
-    // Every change in the settings modal saves right away. The Save Settings button still saves and closes.
+    // Every change in the settings modal saves right away, except Appearance choices.
+    // The Save Settings button applies Appearance and closes the modal.
     modal.addEventListener('change', event => {
       if (event.target && event.target.id === 'product-search') return;
-      if (event.target && (event.target.id === 'ntfy-enabled' || event.target.id === 'email-enabled')) {
-        syncAppEmailSetupFold(!!event.target.checked);
-      }
       autoSaveSettingsFromForm();
     });
     // Text fields save as you type. The interval field saves on change, so the timer restarts once per edit.
@@ -4336,8 +6068,9 @@
       if (field) field.addEventListener('input', autoSaveSettingsFromForm);
     });
 
-    const testButton = $('#test-ntfy');
-    if (testButton) testButton.addEventListener('click', testNotifications);
+    $$('[data-test-channel]', modal).forEach(button => {
+      button.addEventListener('click', () => testNotifications(button.dataset.testChannel, button));
+    });
 
     const saveButton = $('.save-settings', modal);
     if (saveButton) saveButton.addEventListener('click', saveSettingsFromForm);
@@ -4345,9 +6078,12 @@
     const resetAppearanceButton = $('#reset-appearance-btn');
     if (resetAppearanceButton) {
       resetAppearanceButton.addEventListener('click', () => {
-        applySettings({ ...currentSettings, theme: 'red', design: 'classic', layout: 'classic' });
-        populateSettingsForm();
-        showToast('Appearance reset to defaults');
+        const draft = ensureAppearanceDraft();
+        draft.theme = 'red';
+        draft.design = 'classic';
+        draft.layout = 'classic';
+        syncAppearanceControls();
+        showToast('Appearance reset in the preview. Click Save Settings to apply.');
       });
     }
 
@@ -4527,90 +6263,85 @@
     return slots;
   }
 
+  // Finds every change in the list. Ntfy filters and events are applied later, and the
+  // in-browser panel uses the whole list.
   function detectProductChanges(oldProducts, newProducts) {
     const changes = { new: [], stockChanged: [], removed: [] };
     const oldByHandle = new Map(oldProducts.map(product => [product.handle, product]));
     const newByHandle = new Map(newProducts.map(product => [product.handle, product]));
 
-    if (currentSettings.notifyNew) {
-      newProducts.forEach(product => {
-        if (!oldByHandle.has(product.handle) && productMatchesNotificationFilters(product)) {
-          changes.new.push(product);
-        }
+    newProducts.forEach(product => {
+      if (!oldByHandle.has(product.handle)) changes.new.push(product);
+    });
+
+    newProducts.forEach(newProduct => {
+      const oldProduct = oldByHandle.get(newProduct.handle);
+      if (!oldProduct) return;
+
+      const oldVariants = firstVariantBySlot(oldProduct);
+      const newVariants = firstVariantBySlot(newProduct);
+      const changedVariants = [];
+
+      // Slots that disappear or drop to a $0.00 price are no longer in stock.
+      oldVariants.forEach((oldVariant, key) => {
+        if (newVariants.has(key) || !oldVariant.available) return;
+        changedVariants.push({
+          ...oldVariant,
+          priceNumber: 0,
+          price: '0.00',
+          available: false,
+          oldPrice: oldVariant.priceNumber,
+          oldAvailable: true,
+          isRemovedVariant: true
+        });
       });
-    }
 
-    if (currentSettings.notifyStock) {
-      newProducts.forEach(newProduct => {
-        const oldProduct = oldByHandle.get(newProduct.handle);
-        if (!oldProduct || !productMatchesNotificationFilters(newProduct)) return;
+      newVariants.forEach((newVariant, key) => {
+        const oldVariant = oldVariants.get(key);
 
-        const oldVariants = firstVariantBySlot(oldProduct);
-        const newVariants = firstVariantBySlot(newProduct);
-        const changedVariants = [];
+        if (!oldVariant) {
+          changedVariants.push({ ...newVariant, isNewVariant: true });
+          return;
+        }
 
-        // Slots that disappear or drop to a $0.00 price are no longer in stock.
-        oldVariants.forEach((oldVariant, key) => {
-          if (newVariants.has(key) || !oldVariant.available) return;
+        const availabilityChanged = oldVariant.available !== newVariant.available;
+        const priceChanged = oldVariant.priceNumber !== newVariant.priceNumber && (oldVariant.available || newVariant.available);
+
+        if (availabilityChanged || priceChanged) {
           changedVariants.push({
-            ...oldVariant,
-            priceNumber: 0,
-            price: '0.00',
-            available: false,
+            ...newVariant,
             oldPrice: oldVariant.priceNumber,
-            oldAvailable: true,
-            isRemovedVariant: true
+            oldAvailable: oldVariant.available
           });
-        });
-
-        newVariants.forEach((newVariant, key) => {
-          const oldVariant = oldVariants.get(key);
-
-          if (!oldVariant) {
-            changedVariants.push({ ...newVariant, isNewVariant: true });
-            return;
-          }
-
-          const availabilityChanged = oldVariant.available !== newVariant.available;
-          const priceChanged = oldVariant.priceNumber !== newVariant.priceNumber && (oldVariant.available || newVariant.available);
-
-          if (availabilityChanged || priceChanged) {
-            changedVariants.push({
-              ...newVariant,
-              oldPrice: oldVariant.priceNumber,
-              oldAvailable: oldVariant.available
-            });
-          }
-        });
-
-        if (changedVariants.length) {
-          changes.stockChanged.push({ ...newProduct, changedVariants });
         }
       });
-    }
 
-    if (currentSettings.notifyRemoved) {
-      oldProducts.forEach(oldProduct => {
-        if (!newByHandle.has(oldProduct.handle) && productMatchesNotificationFilters(oldProduct)) {
-          changes.removed.push(oldProduct);
-        }
-      });
-    }
+      if (changedVariants.length) {
+        changes.stockChanged.push({ ...newProduct, changedVariants });
+      }
+    });
+
+    oldProducts.forEach(oldProduct => {
+      if (!newByHandle.has(oldProduct.handle)) changes.removed.push(oldProduct);
+    });
 
     return changes;
   }
 
-  // Applies the Notification Filters and Notification Events settings to detected flower changes.
-  function filterNotificationChanges(changes) {
-    const filteredNew = currentSettings.notifyNew
-      ? changes.new.filter(product =>
-          isSpecificNotificationProduct(product) ||
-          processFlowerVariants(product, { splitSmalls: true }).some(variant => variantMatchesNotificationFilters(variant, product))
-        )
+  // Applies Ntfy events, Flower Filters and Specific Products. Only Ntfy app and email
+  // alerts use these choices; the in-browser panel does not.
+  function filterNtfyChanges(changes, events = {}) {
+    const allowNew = events.new !== false;
+    const allowStock = events.stock !== false;
+    const allowRemoved = events.removed !== false;
+
+    const filteredNew = allowNew
+      ? (changes.new || []).filter(product => productMatchesNotificationFilters(product))
       : [];
 
-    const filteredStock = currentSettings.notifyStock
-      ? changes.stockChanged
+    const filteredStock = allowStock
+      ? (changes.stockChanged || [])
+          .filter(product => productMatchesNotificationFilters(product))
           .map(product => ({
             ...product,
             changedVariants: product.changedVariants.filter(variant => variantMatchesNotificationFilters(variant, product))
@@ -4618,25 +6349,28 @@
           .filter(product => product.changedVariants.length)
       : [];
 
-    const filteredRemoved = currentSettings.notifyRemoved
-      ? changes.removed.filter(product =>
-          isSpecificNotificationProduct(product) ||
-          processFlowerVariants(product, { splitSmalls: true }).some(variant => variantMatchesNotificationFilters(variant, product))
-        )
+    const filteredRemoved = allowRemoved
+      ? (changes.removed || []).filter(product => productMatchesNotificationFilters(product))
       : [];
 
     return { new: filteredNew, stockChanged: filteredStock, removed: filteredRemoved };
   }
 
-  async function handleChanges(changes) {
-    const appEnabled = !!currentSettings.ntfyAppEnabled;
-    const emailEnabled = !!currentSettings.ntfyEmailEnabled;
-    if (!appEnabled && !emailEnabled) return;
+  // In-browser changes. Clean read mode overrides the in-browser event switches and shows
+  // every added, changed, and removed product. Flower Filters never apply here.
+  function collectBrowserChanges(changes) {
+    const cleanRead = currentSettings.browserCleanRead !== false;
+    const allowNew = cleanRead || currentSettings.browserNotifyNew !== false;
+    const allowStock = cleanRead || currentSettings.browserNotifyStock !== false;
+    const allowRemoved = cleanRead || currentSettings.browserNotifyRemoved !== false;
+    return {
+      new: allowNew ? (changes.new || []) : [],
+      stockChanged: allowStock ? (changes.stockChanged || []) : [],
+      removed: allowRemoved ? (changes.removed || []) : []
+    };
+  }
 
-    const { new: filteredNew, stockChanged: filteredStock, removed: filteredRemoved } = filterNotificationChanges(changes);
-
-    if (!filteredNew.length && !filteredStock.length && !filteredRemoved.length) return;
-
+  function buildNtfyMessage({ new: filteredNew, stockChanged: filteredStock, removed: filteredRemoved }) {
     let message = '';
 
     if (filteredNew.length) {
@@ -4714,14 +6448,49 @@
       });
     }
 
-    if (!message) return;
+    if (!message) return '';
+    return `${message}\n🕒 Updated: ${new Date().toLocaleString()}`;
+  }
 
-    message += `\n🕒 Updated: ${new Date().toLocaleString()}`;
+  // Sends one Ntfy update per configured channel, using that channel's own event switches
+  // and the Ntfy-only Flower Filters and Specific Products.
+  async function handleChanges(changes) {
+    const topic = String(currentSettings.ntfyTopic || '').trim();
+    const email = String(currentSettings.ntfyEmail || '').trim();
+    const server = String(currentSettings.ntfyServer || DEFAULT_SETTINGS.ntfyServer).trim() || DEFAULT_SETTINGS.ntfyServer;
+    const channels = [];
 
-    try {
-      await sendNotification(currentSettings, 'LitFarms Update', message);
-    } catch (error) {
-      console.error('Failed to send update notification:', error);
+    if (topic) {
+      channels.push({
+        config: { ntfyAppEnabled: true, ntfyEmailEnabled: false, ntfyTopic: topic, ntfyServer: server, ntfyEmail: '' },
+        events: {
+          new: currentSettings.appNotifyNew !== false,
+          stock: currentSettings.appNotifyStock !== false,
+          removed: currentSettings.appNotifyRemoved !== false
+        }
+      });
+    }
+    if (isValidNtfyEmail(email)) {
+      channels.push({
+        config: { ntfyAppEnabled: false, ntfyEmailEnabled: true, ntfyTopic: '', ntfyServer: server, ntfyEmail: email },
+        events: {
+          new: currentSettings.emailNotifyNew !== false,
+          stock: currentSettings.emailNotifyStock !== false,
+          removed: currentSettings.emailNotifyRemoved !== false
+        }
+      });
+    }
+
+    for (const channel of channels) {
+      const filtered = filterNtfyChanges(changes, channel.events);
+      if (!filtered.new.length && !filtered.stockChanged.length && !filtered.removed.length) continue;
+      const message = buildNtfyMessage(filtered);
+      if (!message) continue;
+      try {
+        await sendNotification(channel.config, 'LitFarms Update', message);
+      } catch (error) {
+        console.error('Failed to send update notification:', error);
+      }
     }
   }
 
@@ -4729,7 +6498,6 @@
      In-browser notifications (bottom-left panel)
      ------------------------------------------------------------------------ */
 
-  const BROWSER_NOTIFICATION_MAX_ROWS = 5;
   const BROWSER_NOTIFICATION_STORAGE_KEY = 'litFarmsBrowserNotificationsV1';
   const BROWSER_NOTIFICATION_MOBILE_QUERY = '(max-width: 940px)';
   let browserNotificationSequence = 0;
@@ -4782,71 +6550,72 @@
     return parts.join(' / ');
   }
 
-  // Merchandise changes for the panel: new products, new options, stock changes, and price changes.
+  // Merchandise changes for the panel: new products, new options, stock changes, price changes, and removed products.
   function detectMerchChanges(oldProducts, newProducts) {
-    const changes = { new: [], stockChanged: [] };
+    const changes = { new: [], stockChanged: [], removed: [] };
     const oldByHandle = new Map(oldProducts.map(product => [product.handle, product]));
+    const newByHandle = new Map(newProducts.map(product => [product.handle, product]));
     const priceOf = variant => {
       const value = parseFloat(variant && variant.price);
       return Number.isFinite(value) ? value : 0;
     };
 
-    if (currentSettings.notifyNew) {
-      newProducts.forEach(product => {
-        if (!oldByHandle.has(product.handle)) changes.new.push(product);
-      });
-    }
+    newProducts.forEach(product => {
+      if (!oldByHandle.has(product.handle)) changes.new.push(product);
+    });
 
-    if (currentSettings.notifyStock) {
-      newProducts.forEach(newProduct => {
-        const oldProduct = oldByHandle.get(newProduct.handle);
-        if (!oldProduct) return;
+    newProducts.forEach(newProduct => {
+      const oldProduct = oldByHandle.get(newProduct.handle);
+      if (!oldProduct) return;
 
-        const oldVariants = new Map((oldProduct.variants || []).map(variant => [String(variant.id), variant]));
-        const newVariants = new Map((newProduct.variants || []).map(variant => [String(variant.id), variant]));
-        const changedVariants = [];
+      const oldVariants = new Map((oldProduct.variants || []).map(variant => [String(variant.id), variant]));
+      const newVariants = new Map((newProduct.variants || []).map(variant => [String(variant.id), variant]));
+      const changedVariants = [];
 
-        // Options that disappear from the list are treated as out of stock.
-        (oldProduct.variants || []).forEach(oldVariant => {
-          if (newVariants.has(String(oldVariant.id)) || !oldVariant.available) return;
-          changedVariants.push({
-            ...oldVariant,
-            label: merchVariantChangeLabel(oldProduct, oldVariant),
-            priceNumber: 0,
-            available: false,
-            oldPrice: priceOf(oldVariant),
-            oldAvailable: true,
-            isRemovedVariant: true
-          });
+      // Options that disappear from the list are treated as out of stock.
+      (oldProduct.variants || []).forEach(oldVariant => {
+        if (newVariants.has(String(oldVariant.id)) || !oldVariant.available) return;
+        changedVariants.push({
+          ...oldVariant,
+          label: merchVariantChangeLabel(oldProduct, oldVariant),
+          priceNumber: 0,
+          available: false,
+          oldPrice: priceOf(oldVariant),
+          oldAvailable: true,
+          isRemovedVariant: true
         });
-
-        (newProduct.variants || []).forEach(newVariant => {
-          const oldVariant = oldVariants.get(String(newVariant.id));
-          const priceNumber = priceOf(newVariant);
-          const available = !!newVariant.available;
-          const label = merchVariantChangeLabel(newProduct, newVariant);
-          if (!oldVariant) {
-            changedVariants.push({ ...newVariant, label, priceNumber, available, isNewVariant: true });
-            return;
-          }
-          const oldPrice = priceOf(oldVariant);
-          const oldAvailable = !!oldVariant.available;
-          const availabilityChanged = oldAvailable !== available;
-          const priceChanged = oldPrice !== priceNumber && (oldAvailable || available);
-          if (availabilityChanged || priceChanged) {
-            changedVariants.push({ ...newVariant, label, priceNumber, available, oldPrice, oldAvailable });
-          }
-        });
-
-        if (changedVariants.length) changes.stockChanged.push({ ...newProduct, changedVariants });
       });
-    }
+
+      (newProduct.variants || []).forEach(newVariant => {
+        const oldVariant = oldVariants.get(String(newVariant.id));
+        const priceNumber = priceOf(newVariant);
+        const available = !!newVariant.available;
+        const label = merchVariantChangeLabel(newProduct, newVariant);
+        if (!oldVariant) {
+          changedVariants.push({ ...newVariant, label, priceNumber, available, isNewVariant: true });
+          return;
+        }
+        const oldPrice = priceOf(oldVariant);
+        const oldAvailable = !!oldVariant.available;
+        const availabilityChanged = oldAvailable !== available;
+        const priceChanged = oldPrice !== priceNumber && (oldAvailable || available);
+        if (availabilityChanged || priceChanged) {
+          changedVariants.push({ ...newVariant, label, priceNumber, available, oldPrice, oldAvailable });
+        }
+      });
+
+      if (changedVariants.length) changes.stockChanged.push({ ...newProduct, changedVariants });
+    });
+
+    oldProducts.forEach(oldProduct => {
+      if (!newByHandle.has(oldProduct.handle)) changes.removed.push(oldProduct);
+    });
 
     return changes;
   }
 
   function hasBrowserChanges(changes) {
-    return Boolean(changes && (changes.new.length || changes.stockChanged.length));
+    return Boolean(changes && (changes.new.length || changes.stockChanged.length || changes.removed.length));
   }
 
   function browserBadgeHtml(available) {
@@ -4858,9 +6627,7 @@
   }
 
   function browserListHtml(rows) {
-    const shown = rows.slice(0, BROWSER_NOTIFICATION_MAX_ROWS);
-    const extra = rows.length - shown.length;
-    return `<ul class="bn-list">${shown.join('')}${extra > 0 ? `<li class="bn-more">+${extra} more</li>` : ''}</ul>`;
+    return `<ul class="bn-list">${rows.join('')}</ul>`;
   }
 
   function browserSectionTitleHtml(title, count) {
@@ -4881,6 +6648,95 @@
     return parts.join(' · ');
   }
 
+  function browserChangeLineHtml(tag, tone, textHtml) {
+    return `<li class="bn-change-row"><span class="bn-change-tag ${tone}">${escapeHtml(tag)}</span><span class="bn-change-text">${textHtml}</span></li>`;
+  }
+
+  /* Clean read mode: plain groups for what was added, changed, and removed. */
+  function browserCleanAddedHtml(products, kind) {
+    const items = products.map(product => {
+      const name = escapeHtml(cleanProductTitle(product) || product.title || 'Untitled product');
+      if (kind === 'merch') {
+        const summary = merchNewProductSummary(product);
+        return `<li class="bn-product"><p class="bn-product-name">${name}</p>${summary ? `<p class="bn-summary">${escapeHtml(summary)}</p>` : ''}</li>`;
+      }
+      const variants = Array.from(firstVariantBySlot(product).values());
+      const rows = variants.map(variant => browserRowHtml(
+        browserVariantLabel('flower', variant),
+        `${formatPrice(variant.priceNumber)} ${browserBadgeHtml(variant.available)}`
+      ));
+      return `<li class="bn-product"><p class="bn-product-name">${name}</p>${rows.length ? browserListHtml(rows) : ''}</li>`;
+    });
+    return `<section class="bn-section">${browserSectionTitleHtml('Added', products.length)}<ul class="bn-products">${items.join('')}</ul></section>`;
+  }
+
+  function browserCleanChangesHtml(products, kind) {
+    const itemNoun = kind === 'merch' ? 'option' : 'size';
+    const items = products.map(product => {
+      const name = escapeHtml(cleanProductTitle(product) || product.title || 'Untitled product');
+      const lines = [];
+      (product.changedVariants || []).forEach(variant => {
+        const label = escapeHtml(browserVariantLabel(kind, variant));
+        const nowPrice = formatPrice(variant.priceNumber);
+        const oldPrice = typeof variant.oldPrice === 'number' ? formatPrice(variant.oldPrice) : '';
+        if (variant.isNewVariant) {
+          lines.push(browserChangeLineHtml(`New ${itemNoun}`, 'new',
+            `${label} is a new ${itemNoun} for ${nowPrice}. ${browserBadgeHtml(variant.available)}`));
+          return;
+        }
+        const becameAvailable = variant.oldAvailable === false && variant.available === true;
+        const becameUnavailable = variant.oldAvailable === true && variant.available === false;
+        const priceChanged = typeof variant.oldPrice === 'number' && variant.oldPrice !== variant.priceNumber && !variant.isRemovedVariant && (variant.oldAvailable || variant.available);
+        if (becameAvailable) {
+          const priceNote = priceChanged
+            ? `Price is now ${nowPrice} (was ${oldPrice}).`
+            : `Price is ${nowPrice}.`;
+          lines.push(browserChangeLineHtml('Back in stock', 'in', `${label} is back in stock. ${priceNote}`));
+          return;
+        }
+        if (becameUnavailable) {
+          const goneNote = variant.isRemovedVariant ? ' It is no longer listed.' : '';
+          const priceNote = variant.isRemovedVariant
+            ? (oldPrice ? ` Last price: ${oldPrice}.` : '')
+            : priceChanged
+              ? ` Price is now ${nowPrice} (was ${oldPrice}).`
+              : (nowPrice !== '$0.00' ? ` Price: ${nowPrice}.` : '');
+          lines.push(browserChangeLineHtml('Sold out', 'out', `${label} is now out of stock.${goneNote}${priceNote}`));
+          return;
+        }
+        if (priceChanged) {
+          const difference = variant.oldPrice - variant.priceNumber;
+          const down = difference > 0;
+          const amount = formatPrice(Math.abs(difference));
+          const delta = `<span class="bn-delta ${down ? 'down' : 'up'}">${down ? `Save ${amount}` : `${amount} more`}</span>`;
+          lines.push(browserChangeLineHtml(down ? 'Price drop' : 'Price up', down ? 'down' : 'up',
+            `${label} went from <span class="bn-was">${oldPrice}</span> <span class="bn-arrow" aria-hidden="true">→</span> <span class="bn-now">${nowPrice}</span> ${delta}`));
+        }
+      });
+      if (!lines.length) return '';
+      return `<li class="bn-product"><p class="bn-product-name">${name}</p><ul class="bn-clean-list">${lines.join('')}</ul></li>`;
+    }).filter(Boolean);
+    if (!items.length) return '';
+    return `<section class="bn-section">${browserSectionTitleHtml('Changed', items.length)}<ul class="bn-products">${items.join('')}</ul></section>`;
+  }
+
+  function browserCleanRemovedHtml(products) {
+    const items = products.map(product => {
+      const name = escapeHtml(cleanProductTitle(product) || product.title || 'Untitled product');
+      return `<li class="bn-product"><p class="bn-product-name">${name}</p><p class="bn-clean-note">Removed from the list. It is no longer available.</p></li>`;
+    });
+    return `<section class="bn-section">${browserSectionTitleHtml('Removed', products.length)}<ul class="bn-products">${items.join('')}</ul></section>`;
+  }
+
+  function browserCleanReadBodyHtml(changes, kind) {
+    const sections = [];
+    if (changes.new.length) sections.push(browserCleanAddedHtml(changes.new, kind));
+    if (changes.stockChanged.length) sections.push(browserCleanChangesHtml(changes.stockChanged, kind));
+    if (changes.removed.length) sections.push(browserCleanRemovedHtml(changes.removed));
+    return sections.join('');
+  }
+
+  /* Detailed mode (clean read mode off): compact rows with change groups. */
   function browserNewProductsHtml(products, kind) {
     const items = products.map(product => {
       const name = escapeHtml(cleanProductTitle(product) || product.title || 'Untitled product');
@@ -4888,8 +6744,7 @@
         const summary = merchNewProductSummary(product);
         return `<li class="bn-product"><p class="bn-product-name">${name}</p>${summary ? `<p class="bn-summary">${escapeHtml(summary)}</p>` : ''}</li>`;
       }
-      const variants = Array.from(firstVariantBySlot(product).values())
-        .filter(variant => variantMatchesNotificationFilters(variant, product));
+      const variants = Array.from(firstVariantBySlot(product).values());
       const rows = variants.map(variant => browserRowHtml(
         browserVariantLabel('flower', variant),
         `${formatPrice(variant.priceNumber)} ${browserBadgeHtml(variant.available)}`
@@ -4915,7 +6770,7 @@
       const priceChanges = variants.filter(variant => !variant.isNewVariant && !variant.isRemovedVariant && typeof variant.oldPrice === 'number' && variant.priceNumber !== variant.oldPrice);
 
       const groups = [
-        browserStockChangeGroupHtml('New variants', 'new', newVariants.map(variant =>
+        browserStockChangeGroupHtml(kind === 'merch' ? 'New options' : 'New sizes', 'new', newVariants.map(variant =>
           browserRowHtml(labelFor(variant), `${formatPrice(variant.priceNumber)} ${browserBadgeHtml(variant.available)}`)
         )),
         browserStockChangeGroupHtml('Back in stock', 'in', nowInStock.map(variant =>
@@ -4929,8 +6784,9 @@
         browserStockChangeGroupHtml('Price changes', '', priceChanges.map(variant => {
           const difference = variant.oldPrice - variant.priceNumber;
           const tone = difference > 0 ? 'down' : 'up';
-          const delta = `${difference > 0 ? '↓' : '↑'} ${formatPrice(Math.abs(difference))}`;
-          const valueHtml = `<span class="bn-was">Was ${formatPrice(variant.oldPrice)}</span><span class="bn-arrow" aria-hidden="true">→</span><span class="bn-now">${formatPrice(variant.priceNumber)}</span><span class="bn-delta ${tone}">${delta}</span>`;
+          const amount = formatPrice(Math.abs(difference));
+          const delta = `<span class="bn-delta ${tone}">${difference > 0 ? `Save ${amount}` : `${amount} more`}</span>`;
+          const valueHtml = `<span class="bn-was">Was ${formatPrice(variant.oldPrice)}</span><span class="bn-arrow" aria-hidden="true">→</span><span class="bn-now">${formatPrice(variant.priceNumber)}</span>${delta}`;
           return browserRowHtml(labelFor(variant), valueHtml);
         }))
       ];
@@ -4940,11 +6796,26 @@
     return `<section class="bn-section">${browserSectionTitleHtml('Stock & price changes', products.length)}<ul class="bn-products">${items.join('')}</ul></section>`;
   }
 
-  function browserChangesBodyHtml(changes, kind) {
+  function browserRemovedHtml(products) {
+    const items = products.map(product => {
+      const name = escapeHtml(cleanProductTitle(product) || product.title || 'Untitled product');
+      return `<li class="bn-product"><p class="bn-product-name">${name}</p><p class="bn-summary">No longer listed.</p></li>`;
+    });
+    return `<section class="bn-section">${browserSectionTitleHtml('Removed products', products.length)}<ul class="bn-products">${items.join('')}</ul></section>`;
+  }
+
+  function browserDetailedBodyHtml(changes, kind) {
     const sections = [];
     if (changes.new.length) sections.push(browserNewProductsHtml(changes.new, kind));
     if (changes.stockChanged.length) sections.push(browserStockChangesHtml(changes.stockChanged, kind));
+    if (changes.removed.length) sections.push(browserRemovedHtml(changes.removed));
     return sections.join('');
+  }
+
+  function browserChangesBodyHtml(changes, kind) {
+    return currentSettings.browserCleanRead !== false
+      ? browserCleanReadBodyHtml(changes, kind)
+      : browserDetailedBodyHtml(changes, kind);
   }
 
   function isBrowserNotificationsEnabled() {
@@ -4953,10 +6824,9 @@
 
   function browserChangesSummary(changes) {
     const parts = [];
-    const newCount = changes.new.length;
-    const stockCount = changes.stockChanged.length;
-    if (newCount) parts.push(`${newCount} new ${newCount === 1 ? 'product' : 'products'}`);
-    if (stockCount) parts.push(`${stockCount} ${stockCount === 1 ? 'product' : 'products'} with stock or price changes`);
+    if (changes.new.length) parts.push(`${changes.new.length} added`);
+    if (changes.stockChanged.length) parts.push(`${changes.stockChanged.length} changed`);
+    if (changes.removed.length) parts.push(`${changes.removed.length} removed`);
     return parts.join(' · ');
   }
 
@@ -5034,10 +6904,29 @@
     return typeof window.matchMedia === 'function' && window.matchMedia(BROWSER_NOTIFICATION_MOBILE_QUERY).matches;
   }
 
+  // Scrolls the panel only enough to show the item. When the item is taller than the
+  // panel, its top stays in view so the title is never cut off.
+  function scrollBrowserNotificationIntoView(item) {
+    const stack = $('#browser-notification');
+    if (!stack || !item) return;
+    const pad = 60;
+    const viewHeight = Math.max(0, stack.clientHeight - pad * 2);
+    const itemTop = item.offsetTop - pad;
+    const itemHeight = item.offsetHeight;
+    if (itemHeight >= viewHeight) {
+      stack.scrollTop = Math.max(0, itemTop);
+      return;
+    }
+    if (itemTop < stack.scrollTop) stack.scrollTop = Math.max(0, itemTop);
+    else if (itemTop + itemHeight > stack.scrollTop + viewHeight) {
+      stack.scrollTop = Math.max(0, itemTop + itemHeight - viewHeight);
+    }
+  }
+
   // Keeps the bottom-left panel, the mobile bell button, and the count badge in sync.
   // On wide screens the panel is visible while it has notifications. On phones and small
   // tablets the panel stays closed until the bell button opens it.
-  function syncBrowserNotificationUi(options = {}) {
+  function syncBrowserNotificationUi() {
     const stack = $('#browser-notification');
     const button = $('#notification-button');
     const count = $('#notification-count');
@@ -5077,7 +6966,6 @@
         if (open && !motionDisabled()) void stack.offsetWidth;
         stack.classList.toggle('is-open', open);
       }
-      if (open && options.scrollToEnd !== false) stack.scrollTop = stack.scrollHeight;
       return;
     }
 
@@ -5089,13 +6977,15 @@
       if (!motionDisabled()) void stack.offsetWidth;
       stack.classList.add('is-visible');
     }
-    if (options.scrollToEnd) stack.scrollTop = stack.scrollHeight;
   }
 
   function openBrowserNotificationMenu() {
     if (!browserNotifications.length || !isMobileNotificationLayout()) return;
     browserNotificationMenuOpen = true;
-    syncBrowserNotificationUi({ scrollToEnd: true });
+    syncBrowserNotificationUi();
+    const stack = $('#browser-notification');
+    const items = stack ? $$('.bn-item', stack) : [];
+    if (items.length) scrollBrowserNotificationIntoView(items[items.length - 1]);
   }
 
   function closeBrowserNotificationMenu(options = {}) {
@@ -5136,7 +7026,11 @@
     const fragment = document.createDocumentFragment();
     browserNotifications.forEach(entry => fragment.appendChild(createBrowserNotificationElement(entry)));
     stack.appendChild(fragment);
-    syncBrowserNotificationUi({ scrollToEnd: true });
+    syncBrowserNotificationUi();
+    if (!isMobileNotificationLayout()) {
+      const newest = stack.lastElementChild;
+      if (newest) scrollBrowserNotificationIntoView(newest);
+    }
   }
 
   function setBrowserNotificationCollapsed(item, collapsed) {
@@ -5154,6 +7048,7 @@
       entry.collapsed = collapsed;
       saveBrowserNotifications();
     }
+    if (!collapsed) scrollBrowserNotificationIntoView(item);
   }
 
   function toggleBrowserNotification(item) {
@@ -5205,11 +7100,13 @@
       collapsed: false
     };
     browserNotifications.push(entry);
-    stack.appendChild(createBrowserNotificationElement(entry));
+    const newItem = createBrowserNotificationElement(entry);
+    stack.appendChild(newItem);
     const mobile = isMobileNotificationLayout();
     // Sync first so the bell is visible, then bump it: the icon bumps, the count pops and a ring
     // pulses out, like the cart when an item is added.
-    syncBrowserNotificationUi({ scrollToEnd: !mobile || browserNotificationMenuOpen });
+    syncBrowserNotificationUi();
+    if (!mobile || browserNotificationMenuOpen) scrollBrowserNotificationIntoView(newItem);
     if (mobile && !browserNotificationMenuOpen) bumpNotificationButton();
     saveBrowserNotifications();
   }
@@ -5220,8 +7117,8 @@
     const time = formatBrowserNotificationTime();
     const summary = browserChangesSummary(changes);
     showBrowserNotification({
-      title: fromVisit ? 'Changed since your last visit' : `${label} update`,
-      subtitle: fromVisit ? `${label} · ${summary} · ${time}` : `Update check · ${summary} · ${time}`,
+      title: fromVisit ? 'Changes since your last visit' : `${label} update`,
+      subtitle: fromVisit ? `${label} · ${summary} · ${time}` : `${summary} · checked at ${time}`,
       tone: 'changes',
       icon: 'bell',
       bodyHtml: browserChangesBodyHtml(changes, kind),
@@ -5236,7 +7133,7 @@
       subtitle: `${label} · checked at ${formatBrowserNotificationTime()}`,
       tone: 'none',
       icon: 'check',
-      bodyHtml: '<p class="bn-empty-text">No new products, stock changes, or price changes since the last check.</p>'
+      bodyHtml: '<p class="bn-empty-text">Nothing new was added, changed, or removed since the last check.</p>'
     });
   }
 
@@ -5247,7 +7144,7 @@
       subtitle: `${label} · checked at ${formatBrowserNotificationTime()}`,
       tone: 'error',
       icon: 'alert',
-      bodyHtml: '<p class="bn-empty-text">Could not reach LitFarms for this check. The app tries again at the next check.</p>'
+      bodyHtml: '<p class="bn-empty-text">The tracker could not reach LitFarms. It will try again at the next check.</p>'
     });
   }
 
@@ -5261,15 +7158,12 @@
       const freshProducts = await fetchFreshProducts(kind);
       // Without a previous snapshot (for example after a failed first load) this check
       // becomes the baseline and reports no changes.
-      let browserChanges = { new: [], stockChanged: [] };
+      let browserChanges = { new: [], stockChanged: [], removed: [] };
       if (kind === 'flower') {
         const changes = checkerInitialized
           ? detectProductChanges(checkerLastProducts, freshProducts)
           : { new: [], stockChanged: [], removed: [] };
-        if (checkerInitialized) {
-          const filtered = filterNotificationChanges(changes);
-          browserChanges = { new: filtered.new, stockChanged: filtered.stockChanged };
-        }
+        if (checkerInitialized) browserChanges = collectBrowserChanges(changes);
         const changed = productSignature(checkerLastProducts) !== productSignature(freshProducts);
         if (changes.new.length || changes.stockChanged.length || changes.removed.length) {
           await handleChanges(changes);
@@ -5278,8 +7172,9 @@
         if (changed) renderFlower();
         checkerLastProducts = JSON.parse(JSON.stringify(freshProducts));
         checkerInitialized = true;
+        runPriceTargetCheck();
       } else {
-        if (checkerInitialized) browserChanges = detectMerchChanges(checkerLastProducts, freshProducts);
+        if (checkerInitialized) browserChanges = collectBrowserChanges(detectMerchChanges(checkerLastProducts, freshProducts));
         const changed = productSignature(merchState.products) !== productSignature(freshProducts);
         merchState.products = freshProducts;
         checkerLastProducts = JSON.parse(JSON.stringify(freshProducts));
@@ -5318,6 +7213,7 @@
       }
       checkerLastProducts = JSON.parse(JSON.stringify(freshProducts));
       checkerInitialized = true;
+      if (kind === 'flower') runPriceTargetCheck();
       rescheduleCountdown();
       closeModal($('#settings-modal'));
       showToast(kind === 'flower'
@@ -5383,6 +7279,7 @@
       }
       checkerLastProducts = JSON.parse(JSON.stringify(freshProducts));
       checkerInitialized = true;
+      if (isFlower) runPriceTargetCheck();
       if (!countdownTimerId) initUpdateChecker(freshProducts);
       else rescheduleCountdown();
       hideStatus();
@@ -5403,14 +7300,14 @@
     try {
       const freshProducts = await fetchFreshProducts('flower');
       const previous = Array.isArray(cachedProducts) ? cachedProducts : state.products;
-      const filtered = filterNotificationChanges(detectProductChanges(previous, freshProducts));
-      const changes = { new: filtered.new, stockChanged: filtered.stockChanged };
+      const changes = collectBrowserChanges(detectProductChanges(previous, freshProducts));
       const changed = productSignature(state.products) !== productSignature(freshProducts);
       state.products = freshProducts;
       checkerLastProducts = JSON.parse(JSON.stringify(freshProducts));
       checkerInitialized = freshProducts.length > 0;
       if (changed) renderFlower();
       hideStatus();
+      runPriceTargetCheck();
       // The cache holds the last snapshot, so these are the changes since the last visit.
       if (hasBrowserChanges(changes)) showChangesBrowserNotification('flower', changes, { fromVisit: true });
     } catch (error) {
@@ -5432,6 +7329,7 @@
       virtualCart.enrichFromProducts(state.products);
       initUpdateChecker(cached.products);
       if (Date.now() - cached.time > CACHE_DURATION) refreshFlowerInBackground(cached.products);
+      else runPriceTargetCheck();
       return;
     }
 
@@ -5443,6 +7341,7 @@
       renderFlower();
       virtualCart.enrichFromProducts(state.products);
       initUpdateChecker(freshProducts);
+      runPriceTargetCheck();
     } catch (error) {
       console.error('Initial flower load failed:', error);
       setLoading(false);
@@ -5456,7 +7355,7 @@
     try {
       const freshProducts = await fetchFreshProducts('merch');
       const previous = Array.isArray(cachedProducts) ? cachedProducts : merchState.products;
-      const changes = detectMerchChanges(previous, freshProducts);
+      const changes = collectBrowserChanges(detectMerchChanges(previous, freshProducts));
       const changed = productSignature(merchState.products) !== productSignature(freshProducts);
       merchState.products = freshProducts;
       checkerLastProducts = JSON.parse(JSON.stringify(freshProducts));
@@ -5663,7 +7562,7 @@
       const mobileQuery = window.matchMedia(BROWSER_NOTIFICATION_MOBILE_QUERY);
       const handleNotificationLayoutChange = () => {
         browserNotificationMenuOpen = false;
-        syncBrowserNotificationUi({ scrollToEnd: true });
+        syncBrowserNotificationUi();
       };
       if (mobileQuery.addEventListener) mobileQuery.addEventListener('change', handleNotificationLayoutChange);
       else if (mobileQuery.addListener) mobileQuery.addListener(handleNotificationLayoutChange);
