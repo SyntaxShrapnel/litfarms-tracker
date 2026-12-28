@@ -1,15 +1,19 @@
-name: Flower price history
+name: Product history
 
-# Records flower price and stock changes once an hour and saves them to the
-# lit-tracker-history branch as price-history.json. That branch holds only
-# price-history.json. The site reads that file when a product popup opens.
-# This job only reads the public LitFarms product list. It has no browser data,
-# no price targets, and no Ntfy settings.
+# Checks LitFarms every 15 minutes and saves flower price and stock history plus
+# product changes to the lit-tracker-history branch as product-history.json. The
+# branch holds only product-history.json. The site reads that file for the
+# Price History and Stock History tabs, the synced refresh timer, and the
+# product change notifications. This job only reads the public LitFarms product
+# lists. It has no browser data, no price targets, and no Ntfy settings.
 
 on:
   schedule:
-    # Hourly at :17 (UTC) to stay away from the busy top of the hour.
-    - cron: '17 * * * *'
+    # Every 15 minutes at :07, :22, :37, :52 UTC to stay away from the busy top of
+    # the hour. The pages refresh 2 minutes later (:09, :24, :39, :54 UTC), so the
+    # new file is on GitHub first. Keep the cron line in step with REFRESH_MINUTES
+    # in scripts/price-history.mjs.
+    - cron: '7,22,37,52 * * * *'
   workflow_dispatch:
   push:
     branches:
@@ -22,7 +26,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: flower-price-history
+  group: product-history
   cancel-in-progress: false
 
 jobs:
@@ -45,12 +49,16 @@ jobs:
           # fast-forward of the old shallow tip, so a plain fetch would reject it.
           if git ls-remote --exit-code --heads origin "$HISTORY_BRANCH" >/dev/null 2>&1; then
             git fetch --depth=1 origin "+refs/heads/$HISTORY_BRANCH:refs/remotes/origin/$HISTORY_BRANCH"
-            if git cat-file -e "refs/remotes/origin/$HISTORY_BRANCH:price-history.json" 2>/dev/null; then
+            # product-history.json is the current name. price-history.json is read once
+            # on migration; the save step writes only product-history.json.
+            if git cat-file -e "refs/remotes/origin/$HISTORY_BRANCH:product-history.json" 2>/dev/null; then
+              git show "refs/remotes/origin/$HISTORY_BRANCH:product-history.json" > "$RUNNER_TEMP/history-before.json"
+            elif git cat-file -e "refs/remotes/origin/$HISTORY_BRANCH:price-history.json" 2>/dev/null; then
               git show "refs/remotes/origin/$HISTORY_BRANCH:price-history.json" > "$RUNNER_TEMP/history-before.json"
             fi
           fi
 
-      - name: Record price and stock changes
+      - name: Record price, stock and product changes
         id: update
         run: |
           set -euo pipefail
@@ -75,16 +83,16 @@ jobs:
         run: |
           set -euo pipefail
           blob=$(git hash-object -w "$RUNNER_TEMP/history-after.json")
-          export GIT_INDEX_FILE="$RUNNER_TEMP/price-history.index"
+          export GIT_INDEX_FILE="$RUNNER_TEMP/product-history.index"
           rm -f "$GIT_INDEX_FILE"
-          # Build the tree from an empty index so the branch holds only price-history.json.
+          # Build the tree from an empty index so the branch holds only product-history.json.
           git read-tree --empty
-          git update-index --add --cacheinfo "100644,$blob,price-history.json"
+          git update-index --add --cacheinfo "100644,$blob,product-history.json"
           tree=$(git write-tree)
           if git rev-parse --verify --quiet "refs/remotes/origin/$HISTORY_BRANCH" >/dev/null; then
             parent=$(git rev-parse "refs/remotes/origin/$HISTORY_BRANCH")
-            commit=$(git commit-tree "$tree" -p "$parent" -m "Update flower price and stock history")
+            commit=$(git commit-tree "$tree" -p "$parent" -m "Update product price, stock and change history")
           else
-            commit=$(git commit-tree "$tree" -m "Start flower price and stock history")
+            commit=$(git commit-tree "$tree" -m "Start product price, stock and change history")
           fi
           git push origin "$commit:refs/heads/$HISTORY_BRANCH"

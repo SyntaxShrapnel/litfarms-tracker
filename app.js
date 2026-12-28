@@ -14,16 +14,15 @@
   const PRODUCTS_URL = `${STORE_URL}/products.json`;
   const MERCH_URL = `${STORE_URL}/collections/lit-merchandise/products.json`;
   const PAGE = document.body.dataset.page || 'flower';
-  const CACHE_DURATION = 60 * 1000;
   const SETTINGS_KEY = 'litFarmsSettingsV2';
   const FILTER_KEY = 'litFarmsFilterStateV2';
   const LEGACY_SETTINGS_KEY = 'litFarmsNotificationSettings';
   const LEGACY_FILTER_KEY = 'litFarmsFilterState';
-  // Old single-page (v2) cache and error keys. They are removed once at startup.
-  const LEGACY_STORAGE_KEYS = ['litFarmsProducts', 'litFarmsLastUpdate', 'lastFetchError'];
+  // Old product cache, error, and countdown keys. They are removed once at startup.
+  const LEGACY_STORAGE_KEYS = ['litFarmsProducts', 'litFarmsLastUpdate', 'lastFetchError', 'litFarmsNextCheckAt'];
   const COLLAPSED_TIERS_KEY = 'litFarmsCollapsedTiersV1';
   const MERCH_FILTER_KEY = 'litFarmsMerchFiltersV1';
-  const NEXT_CHECK_KEY = 'litFarmsNextCheckAt';
+  const PRODUCT_CHANGE_SEEN_KEY = 'litFarmsProductChangeSeenV1';
   const FILTER_DEFAULTS_VERSION = 3;
   const PAGE_TRANSITION_KEY = 'litFarmsPageTransition';
   // Colors presets, Theme styles, and Filter Bar Location options live in
@@ -592,7 +591,6 @@
      ------------------------------------------------------------------------ */
 
   const DEFAULT_SETTINGS = {
-    checkInterval: 5,
     notificationTiers: ['all'],
     notificationWeights: ['all'],
     appNotifyNew: true,
@@ -749,8 +747,6 @@
     const legacySettingKeys = ['notifyNew', 'notifyStock', 'notifyRemoved', 'ntfyAppEnabled', 'ntfyEmailEnabled'];
     const needsSettingsRewrite = !!parsed && legacySettingKeys.some(key => Object.prototype.hasOwnProperty.call(parsed, key));
 
-    merged.checkInterval = Math.min(240, Math.max(1, parseInt(merged.checkInterval, 10) || DEFAULT_SETTINGS.checkInterval));
-
     const validTiers = ['all', ...TIERS];
     if (!Array.isArray(merged.notificationTiers) || !merged.notificationTiers.length) {
       merged.notificationTiers = ['all'];
@@ -794,6 +790,8 @@
     // A Ntfy channel turns on when its field is set, so the old method switches are not kept.
     delete merged.ntfyAppEnabled;
     delete merged.ntfyEmailEnabled;
+    // The refresh timer follows the GitHub check schedule now, so the old interval setting is dropped.
+    delete merged.checkInterval;
     merged.ntfyTopic = String(merged.ntfyTopic || '');
     merged.ntfyEmail = String(merged.ntfyEmail || '');
     merged.ntfyServer = String(merged.ntfyServer || DEFAULT_SETTINGS.ntfyServer);
@@ -1807,25 +1805,35 @@
   }
 
   /* ------------------------------------------------------------------------
-     Price history and target price alerts (Flower page)
+     Product history and target price alerts (Flower page)
 
-     The hourly GitHub job in .github/workflows/price-history.yml writes price and stock
-     history to price-history.json on the lit-tracker-history branch. That branch holds
-     only that file. The popup reads it and draws the chart. Target prices and Ntfy
-     settings stay in this browser only.
+     The GitHub job in .github/workflows/price-history.yml checks LitFarms every
+     15 minutes and writes product-history.json on the lit-tracker-history branch.
+     That branch holds only that file. The file holds the flower price and stock
+     history for the popup charts, the change updates for notifications, and the UTC
+     minutes when the pages refresh. Target prices and Ntfy settings stay in this
+     browser only.
      ------------------------------------------------------------------------ */
 
-  const PRICE_HISTORY_BRANCH = 'lit-tracker-history';
-  const PRICE_HISTORY_FILE = 'price-history.json';
-  const PRICE_HISTORY_REPO = { owner: 'SyntaxShrapnel', repo: 'litfarms-tracker' };
-  const PRICE_HISTORY_CACHE_MS = 30 * 60 * 1000;
-  const PRICE_HISTORY_TIMEOUT_MS = 20000;
-  const PRICE_HISTORY_MAX_TEXT = 20 * 1024 * 1024;
-  const PRICE_HISTORY_MAX_PRODUCTS = 5000;
-  const PRICE_HISTORY_MAX_LINES = 50000;
-  const PRICE_HISTORY_MAX_POINTS = 20000;
+  const PRODUCT_HISTORY_BRANCH = 'lit-tracker-history';
+  const PRODUCT_HISTORY_FILE = 'product-history.json';
+  const PRODUCT_HISTORY_REPO = { owner: 'SyntaxShrapnel', repo: 'litfarms-tracker' };
+  const PRODUCT_HISTORY_TIMEOUT_MS = 20000;
+  const PRODUCT_HISTORY_MAX_TEXT = 20 * 1024 * 1024;
+  const PRODUCT_HISTORY_MAX_PRODUCTS = 5000;
+  const PRODUCT_HISTORY_MAX_LINES = 50000;
+  const PRODUCT_HISTORY_MAX_POINTS = 20000;
+  const PRODUCT_HISTORY_MAX_UPDATES = 500;
+  const PRODUCT_HISTORY_MAX_UPDATE_ITEMS = 500;
+  const PRODUCT_HISTORY_MAX_UPDATE_VARIANTS = 200;
+  const PRODUCT_HISTORY_MAX_TITLE = 300;
+  const PRODUCT_HISTORY_MAX_LABEL = 200;
   const PRICE_HISTORY_HOUR_MS = 60 * 60 * 1000;
   const PRICE_HISTORY_DAY_MS = 24 * PRICE_HISTORY_HOUR_MS;
+  // The workflow checks LitFarms at :07, :22, :37, :52 UTC. The pages refresh 2 minutes
+  // later so the new file is on GitHub first. The file sets its own list in
+  // refreshMinutes; this is the fallback when no file is there yet.
+  const DEFAULT_REFRESH_MINUTES = [9, 24, 39, 54];
   const PRICE_HISTORY_RANGES = [
     { days: 30, label: '30D' },
     { days: 90, label: '90D' },
@@ -1843,35 +1851,79 @@
     { id: 'ntfy', label: 'Ntfy Settings' }
   ];
   const HANDLE_KEY_PATTERN = /^[a-z0-9][a-z0-9-]*$/i;
+  // Merchandise handles can carry symbols such as ™. Rendering escapes them, so only
+  // whitespace, URL separators, and HTML-sensitive characters are excluded.
+  const MERCH_HANDLE_KEY_PATTERN = /^[^\s/\\?#"'<>&]{1,120}$/;
   const HISTORY_LINE_KEY_PATTERN = new RegExp(
     `^(${TIERS.map(tier => tier.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\|` +
     `(${WEIGHTS.map(weight => weight.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})$`
   );
 
   // Forks on GitHub Pages resolve their own owner and repository from the page address.
-  function getPriceHistoryUrl() {
+  function getProductHistoryUrl() {
     const host = String(window.location.hostname || '');
     const pagesOwner = /^([a-z0-9-]+)\.github\.io$/i.exec(host);
     const firstPath = String(window.location.pathname || '').split('/').filter(Boolean)[0] || '';
-    const owner = pagesOwner ? pagesOwner[1] : PRICE_HISTORY_REPO.owner;
-    let repo = PRICE_HISTORY_REPO.repo;
+    const owner = pagesOwner ? pagesOwner[1] : PRODUCT_HISTORY_REPO.owner;
+    let repo = PRODUCT_HISTORY_REPO.repo;
     if (pagesOwner) repo = firstPath || `${pagesOwner[1]}.github.io`;
-    return `https://raw.githubusercontent.com/${owner}/${repo}/${PRICE_HISTORY_BRANCH}/${PRICE_HISTORY_FILE}`;
+    return `https://raw.githubusercontent.com/${owner}/${repo}/${PRODUCT_HISTORY_BRANCH}/${PRODUCT_HISTORY_FILE}`;
   }
 
-  const priceHistoryStore = {
+  const productHistoryStore = {
     status: 'idle', // idle | loading | ready | empty | error
     data: null,
     fetchedAt: 0,
+    failed: false,
     promise: null
   };
+
+  // The UTC minute list when the pages refresh. It comes from the history file so every
+  // open page counts down to the same times; DEFAULT_REFRESH_MINUTES is the fallback.
+  function getRefreshMinutes() {
+    const data = productHistoryStore.data;
+    return data && Array.isArray(data.refreshMinutes) && data.refreshMinutes.length
+      ? data.refreshMinutes
+      : DEFAULT_REFRESH_MINUTES;
+  }
+
+  // Most recent UTC refresh time at or before now.
+  function refreshSlotBefore(nowMs) {
+    const date = new Date(nowMs);
+    const hourStart = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate(), date.getUTCHours());
+    const minutes = getRefreshMinutes();
+    let latest = 0;
+    minutes.forEach(minute => {
+      const slot = hourStart + minute * 60 * 1000;
+      if (slot <= nowMs) latest = slot;
+    });
+    if (latest) return latest;
+    return hourStart - 60 * 60 * 1000 + minutes[minutes.length - 1] * 60 * 1000;
+  }
+
+  // Next UTC refresh time after now.
+  function nextRefreshSlot(nowMs) {
+    const date = new Date(nowMs);
+    const hourStart = Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate(), date.getUTCHours());
+    const minutes = getRefreshMinutes();
+    for (const minute of minutes) {
+      const slot = hourStart + minute * 60 * 1000;
+      if (slot > nowMs) return slot;
+    }
+    return hourStart + 60 * 60 * 1000 + minutes[0] * 60 * 1000;
+  }
+
+  function isHistoryCacheFresh() {
+    if (!productHistoryStore.fetchedAt) return false;
+    return productHistoryStore.fetchedAt >= refreshSlotBefore(Date.now());
+  }
 
   function sanitizeHistoryPoints(list, isStock) {
     if (!Array.isArray(list)) return [];
     const points = [];
     let lastHour = -1;
     for (const point of list) {
-      if (points.length >= PRICE_HISTORY_MAX_POINTS) break;
+      if (points.length >= PRODUCT_HISTORY_MAX_POINTS) break;
       if (!Array.isArray(point) || point.length < 2) continue;
       const hour = Number(point[0]);
       const value = Number(point[1]);
@@ -1887,10 +1939,142 @@
     return points;
   }
 
-  // Keeps only numbers and known flower line keys from the history file, so the chart
-  // can treat everything in it as plain data.
-  function sanitizePriceHistory(raw) {
-    if (!raw || typeof raw !== 'object' || raw.v !== 1) return null;
+  function sanitizeHistoryTitle(value) {
+    if (typeof value !== 'string') return '';
+    const text = value.trim();
+    return text.length > PRODUCT_HISTORY_MAX_TITLE ? text.slice(0, PRODUCT_HISTORY_MAX_TITLE) : text;
+  }
+
+  function sanitizeHistoryLabel(value) {
+    if (typeof value !== 'string') return '';
+    const text = value.trim();
+    return text.length > PRODUCT_HISTORY_MAX_LABEL ? text.slice(0, PRODUCT_HISTORY_MAX_LABEL) : text;
+  }
+
+  function validHistoryPrice(value) {
+    return Number.isInteger(value) && value > 0 && value <= MAX_PRICE_TARGET_CENTS;
+  }
+
+  function sanitizeHistoryOldPrice(value) {
+    const price = Number(value);
+    return Number.isInteger(price) && price >= 0 && price <= MAX_PRICE_TARGET_CENTS ? price : null;
+  }
+
+  function sanitizeFlowerChangeLine(item, withOld) {
+    if (!item || typeof item !== 'object') return null;
+    if (typeof item.key !== 'string' || !HISTORY_LINE_KEY_PATTERN.test(item.key)) return null;
+    const priceCents = Number(item.priceCents);
+    if (!validHistoryPrice(priceCents)) return null;
+    const line = {
+      key: item.key,
+      priceCents,
+      available: item.available === true,
+      baseTier: BASE_TIERS.includes(item.baseTier) ? item.baseTier : ''
+    };
+    if (withOld) {
+      const oldPriceCents = sanitizeHistoryOldPrice(item.oldPriceCents);
+      if (oldPriceCents === null) return null;
+      line.oldPriceCents = oldPriceCents;
+      line.oldAvailable = item.oldAvailable === true;
+      line.isNew = item.isNew === true;
+      line.isRemoved = item.isRemoved === true;
+    }
+    return line;
+  }
+
+  function sanitizeMerchChangeVariant(item, withOld) {
+    if (!item || typeof item !== 'object') return null;
+    const label = sanitizeHistoryLabel(item.label);
+    if (!label) return null;
+    const priceCents = Number(item.priceCents);
+    if (!Number.isInteger(priceCents) || priceCents < 0 || priceCents > MAX_PRICE_TARGET_CENTS) return null;
+    const id = typeof item.id === 'string' && /^[A-Za-z0-9_-]{1,80}$/.test(item.id) ? item.id : '';
+    const variant = { id, label, priceCents, available: item.available === true };
+    if (withOld) {
+      if (!id) return null;
+      const oldPriceCents = sanitizeHistoryOldPrice(item.oldPriceCents);
+      if (oldPriceCents === null) return null;
+      variant.oldPriceCents = oldPriceCents;
+      variant.oldAvailable = item.oldAvailable === true;
+      variant.isNew = item.isNew === true;
+      variant.isRemoved = item.isRemoved === true;
+    }
+    return variant;
+  }
+
+  function sanitizeHistoryUpdateItem(kind, listName, item) {
+    if (!item || typeof item !== 'object') return null;
+    const handle = typeof item.handle === 'string' ? item.handle : '';
+    if (kind === 'merch') {
+      if (!MERCH_HANDLE_KEY_PATTERN.test(handle)) return null;
+    } else if (!HANDLE_KEY_PATTERN.test(handle) || handle.length > 120) {
+      return null;
+    }
+    const title = sanitizeHistoryTitle(item.title) || handle;
+    if (kind === 'flower' && listName !== 'changed') {
+      if (!Array.isArray(item.lines)) return null;
+      const lines = [];
+      item.lines.slice(0, PRODUCT_HISTORY_MAX_UPDATE_VARIANTS).forEach(line => {
+        const clean = sanitizeFlowerChangeLine(line, false);
+        if (clean) lines.push(clean);
+      });
+      return lines.length ? { handle, title, lines } : null;
+    }
+    if (kind === 'flower') {
+      if (!Array.isArray(item.variants)) return null;
+      const variants = [];
+      item.variants.slice(0, PRODUCT_HISTORY_MAX_UPDATE_VARIANTS).forEach(variant => {
+        const clean = sanitizeFlowerChangeLine(variant, true);
+        if (clean) variants.push(clean);
+      });
+      return variants.length ? { handle, title, variants } : null;
+    }
+    if (listName === 'removed') return { handle, title };
+    if (!Array.isArray(item.variants)) return null;
+    const withOld = listName === 'changed';
+    const variants = [];
+    item.variants.slice(0, PRODUCT_HISTORY_MAX_UPDATE_VARIANTS).forEach(variant => {
+      const clean = sanitizeMerchChangeVariant(variant, withOld);
+      if (clean) variants.push(clean);
+    });
+    return variants.length ? { handle, title, variants } : null;
+  }
+
+  // Keeps only known fields, numbers, handles, and line keys from the change updates, so
+  // the notification panel can treat everything in them as plain data.
+  function sanitizeHistoryUpdates(rawUpdates) {
+    if (!Array.isArray(rawUpdates)) return [];
+    const updates = [];
+    rawUpdates.slice(0, PRODUCT_HISTORY_MAX_UPDATES).forEach(raw => {
+      if (!raw || typeof raw !== 'object') return;
+      const id = Number(raw.id);
+      const atMs = Date.parse(raw.at);
+      const kind = raw.kind === 'flower' ? 'flower' : raw.kind === 'merch' ? 'merch' : '';
+      if (!Number.isInteger(id) || id <= 0 || !kind || !Number.isFinite(atMs)) return;
+      const update = { id, atMs, kind, added: [], changed: [], removed: [] };
+      ['added', 'changed', 'removed'].forEach(listName => {
+        const list = Array.isArray(raw[listName]) ? raw[listName].slice(0, PRODUCT_HISTORY_MAX_UPDATE_ITEMS) : [];
+        list.forEach(item => {
+          const clean = sanitizeHistoryUpdateItem(kind, listName, item);
+          if (clean) update[listName].push(clean);
+        });
+      });
+      if (update.added.length || update.changed.length || update.removed.length) updates.push(update);
+    });
+    return updates;
+  }
+
+  function sanitizeRefreshMinutes(value) {
+    if (!Array.isArray(value)) return DEFAULT_REFRESH_MINUTES.slice();
+    const minutes = [...new Set(value.filter(minute => Number.isInteger(minute) && minute >= 0 && minute <= 59))];
+    minutes.sort((a, b) => a - b);
+    return minutes.length ? minutes.slice(0, 8) : DEFAULT_REFRESH_MINUTES.slice();
+  }
+
+  // Keeps only numbers, known flower line keys, and known update fields from the history
+  // file, so the chart and notifications can treat everything in it as plain data.
+  function sanitizeProductHistory(raw) {
+    if (!raw || typeof raw !== 'object' || (raw.v !== 1 && raw.v !== 2)) return null;
     const startMs = Date.parse(raw.start);
     if (!Number.isFinite(startMs)) return null;
     if (!raw.products || typeof raw.products !== 'object' || Array.isArray(raw.products)) return null;
@@ -1899,13 +2083,13 @@
     let productCount = 0;
     let lineCount = 0;
     Object.keys(raw.products).forEach(handle => {
-      if (productCount >= PRICE_HISTORY_MAX_PRODUCTS || lineCount >= PRICE_HISTORY_MAX_LINES) return;
+      if (productCount >= PRODUCT_HISTORY_MAX_PRODUCTS || lineCount >= PRODUCT_HISTORY_MAX_LINES) return;
       if (!HANDLE_KEY_PATTERN.test(handle) || handle.length > 120) return;
       const sourceLines = raw.products[handle];
       if (!sourceLines || typeof sourceLines !== 'object' || Array.isArray(sourceLines)) return;
       const lines = Object.create(null);
       Object.keys(sourceLines).forEach(key => {
-        if (lineCount >= PRICE_HISTORY_MAX_LINES) return;
+        if (lineCount >= PRODUCT_HISTORY_MAX_LINES) return;
         if (!HISTORY_LINE_KEY_PATTERN.test(key)) return;
         const entry = sourceLines[key];
         if (!entry || typeof entry !== 'object') return;
@@ -1917,56 +2101,74 @@
       products[handle] = lines;
       productCount += 1;
     });
-    return {
+    const base = {
       startMs,
       updatedMs: Number.isFinite(updatedMs) ? updatedMs : startMs,
       products
     };
+    if (raw.v === 1) {
+      return { ...base, changeId: 0, refreshMinutes: DEFAULT_REFRESH_MINUTES.slice(), updates: [] };
+    }
+    const changeId = Number(raw.changeId);
+    return {
+      ...base,
+      changeId: Number.isInteger(changeId) && changeId >= 0 ? changeId : 0,
+      refreshMinutes: sanitizeRefreshMinutes(raw.refreshMinutes),
+      updates: sanitizeHistoryUpdates(raw.updates)
+    };
   }
 
-  function loadPriceHistory() {
-    if ((priceHistoryStore.status === 'ready' || priceHistoryStore.status === 'empty') &&
-        Date.now() - priceHistoryStore.fetchedAt < PRICE_HISTORY_CACHE_MS) {
-      return Promise.resolve(priceHistoryStore.data);
+  // Loads product-history.json. The cached copy stays fresh until the next shared refresh
+  // time; force = true fetches the file again at once. The query text keeps the GitHub
+  // raw cache (up to 5 minutes) from serving an older copy.
+  function loadProductHistory(force = false) {
+    if (!force && (productHistoryStore.status === 'ready' || productHistoryStore.status === 'empty') &&
+        isHistoryCacheFresh()) {
+      return Promise.resolve(productHistoryStore.data);
     }
-    if (priceHistoryStore.promise) return priceHistoryStore.promise;
-    if (!priceHistoryStore.data) priceHistoryStore.status = 'loading';
+    if (productHistoryStore.promise) return productHistoryStore.promise;
+    if (!productHistoryStore.data && productHistoryStore.status !== 'error') productHistoryStore.status = 'loading';
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), PRICE_HISTORY_TIMEOUT_MS);
-    priceHistoryStore.promise = fetch(getPriceHistoryUrl(), {
+    const timer = setTimeout(() => controller.abort(), PRODUCT_HISTORY_TIMEOUT_MS);
+    const url = `${getProductHistoryUrl()}?t=${Date.now()}`;
+    productHistoryStore.promise = fetch(url, {
       headers: { Accept: 'application/json' },
-      signal: controller.signal
+      signal: controller.signal,
+      cache: 'no-store'
     }).then(response => {
       if (response.status === 404) return null;
-      if (!response.ok) throw new Error(`Price history request failed (${response.status})`);
+      if (!response.ok) throw new Error(`Product history request failed (${response.status})`);
       return response.text();
     }).then(text => {
+      productHistoryStore.failed = false;
       if (text === null) {
-        priceHistoryStore.data = null;
-        priceHistoryStore.status = 'empty';
-        priceHistoryStore.fetchedAt = Date.now();
+        productHistoryStore.data = null;
+        productHistoryStore.status = 'empty';
+        productHistoryStore.fetchedAt = Date.now();
         return null;
       }
-      if (text.length > PRICE_HISTORY_MAX_TEXT) throw new Error('Price history file is too large');
-      const data = sanitizePriceHistory(JSON.parse(text));
-      if (!data) throw new Error('Price history file has an unknown format');
-      priceHistoryStore.data = data;
-      priceHistoryStore.status = 'ready';
-      priceHistoryStore.fetchedAt = Date.now();
+      if (text.length > PRODUCT_HISTORY_MAX_TEXT) throw new Error('Product history file is too large');
+      const data = sanitizeProductHistory(JSON.parse(text));
+      if (!data) throw new Error('Product history file has an unknown format');
+      productHistoryStore.data = data;
+      productHistoryStore.status = 'ready';
+      productHistoryStore.fetchedAt = Date.now();
       return data;
     }).catch(error => {
-      console.warn('Price history could not be loaded:', error);
-      if (priceHistoryStore.data) {
-        priceHistoryStore.status = 'ready';
-      } else {
-        priceHistoryStore.status = 'error';
+      productHistoryStore.failed = true;
+      console.warn('Product history could not be loaded:', error);
+      if (productHistoryStore.data) {
+        productHistoryStore.status = 'ready';
+      } else if (productHistoryStore.status !== 'empty') {
+        productHistoryStore.status = 'error';
       }
-      return priceHistoryStore.data;
+      return productHistoryStore.data;
     }).finally(() => {
       clearTimeout(timer);
-      priceHistoryStore.promise = null;
+      productHistoryStore.promise = null;
+      syncScheduleFromHistory();
     });
-    return priceHistoryStore.promise;
+    return productHistoryStore.promise;
   }
 
   /* ---- Target prices (saved in this browser only) ---- */
@@ -3080,8 +3282,9 @@
         (withRetry ? '<button type="button" class="coa-retry" data-history-retry>Try again</button>' : '');
       const retry = $('[data-history-retry]', contentEl);
       if (retry) retry.addEventListener('click', () => {
-        priceHistoryStore.status = 'idle';
-        priceHistoryStore.fetchedAt = 0;
+        productHistoryStore.status = 'idle';
+        productHistoryStore.fetchedAt = 0;
+        productHistoryStore.failed = false;
         drawHistoryPanel(kind);
       });
     };
@@ -3095,29 +3298,29 @@
       const isCurrent = () => token === (isPrice ? priceHistoryDrawToken : stockHistoryDrawToken) && document.contains(contentEl);
       const thing = isPrice ? 'price' : 'stock';
 
-      if ((priceHistoryStore.status === 'idle' || priceHistoryStore.status === 'loading') && !priceHistoryStore.data) {
+      if ((productHistoryStore.status === 'idle' || productHistoryStore.status === 'loading') && !productHistoryStore.data) {
         if (statusEl) statusEl.textContent = 'Loading…';
-        contentEl.innerHTML = `<div class="coa-loading" role="status"><span class="coa-spinner" aria-hidden="true"></span><span>Loading hourly ${thing} history…</span></div>`;
-        loadPriceHistory().then(() => {
+        contentEl.innerHTML = `<div class="coa-loading" role="status"><span class="coa-spinner" aria-hidden="true"></span><span>Loading ${thing} history…</span></div>`;
+        loadProductHistory().then(() => {
           if (isCurrent()) drawHistoryPanel(kind);
         });
         return;
       }
-      if (!priceHistoryStore.data) {
-        if (priceHistoryStore.status === 'empty') {
-          setHistoryMessage(kind, 'History', `No ${thing} history yet. The hourly GitHub check adds the first points when it runs.`);
+      if (!productHistoryStore.data) {
+        if (productHistoryStore.status === 'empty') {
+          setHistoryMessage(kind, 'History', `No ${thing} history yet. The GitHub check adds the first points when it runs.`);
         } else {
           setHistoryMessage(kind, 'History', `${isPrice ? 'Price' : 'Stock'} history is unavailable right now.`, true);
         }
         return;
       }
 
-      const history = priceHistoryStore.data;
+      const history = productHistoryStore.data;
       const line = getPriceHistoryLine(history, product.handle, activeTier, activeWeight);
       if (statusEl) {
         statusEl.textContent = history.updatedMs
-          ? `Hourly check · Updated ${formatHistoryUpdated(history.updatedMs)}`
-          : 'Hourly GitHub check';
+          ? `15-minute check · Updated ${formatHistoryUpdated(history.updatedMs)}`
+          : '15-minute GitHub check';
       }
       const canonicalSize = canonicalHistorySize(activeTier, activeWeight);
       const sizeLabel = formatTargetSizeLabel(canonicalSize.tier, canonicalSize.weight);
@@ -5830,9 +6033,7 @@
   }
 
   function populateSettingsForm() {
-    const intervalInput = $('#check-interval');
     const performanceToggle = $('#performance-mode');
-    if (intervalInput) intervalInput.value = currentSettings.checkInterval;
     if (performanceToggle) performanceToggle.checked = !!currentSettings.performanceMode;
 
     const topicInput = $('#ntfy-topic');
@@ -5885,7 +6086,6 @@
       return input ? input.checked : fallback;
     };
     return {
-      checkInterval: Math.min(240, Math.max(1, parseInt($('#check-interval') ? $('#check-interval').value : '5', 10) || DEFAULT_SETTINGS.checkInterval)),
       notificationTiers: getChipValues($('#tier-chips')),
       notificationWeights: getChipValues($('#weight-chips')),
       appNotifyNew: isChecked('#app-notify-new', true),
@@ -5914,7 +6114,6 @@
   }
 
   function applySettings(newSettings) {
-    const oldInterval = currentSettings.checkInterval;
     const notificationsWereEnabled = currentSettings.browserNotificationsEnabled !== false;
     currentSettings = { ...DEFAULT_SETTINGS, ...newSettings };
     saveSettingsToStorage();
@@ -5923,8 +6122,6 @@
     applyLayout(currentSettings.layout);
     applyPerformanceMode();
     if (notificationsWereEnabled && currentSettings.browserNotificationsEnabled === false) clearBrowserNotifications();
-
-    if (oldInterval !== currentSettings.checkInterval) rescheduleCountdown();
   }
 
   // Each settings control saves as soon as it changes, so a page refresh keeps it.
@@ -6063,7 +6260,7 @@
       if (event.target && event.target.id === 'product-search') return;
       autoSaveSettingsFromForm();
     });
-    // Text fields save as you type. The interval field saves on change, so the timer restarts once per edit.
+    // Text fields save as you type.
     ['#ntfy-topic', '#ntfy-email', '#ntfy-server'].forEach(selector => {
       const field = $(selector, modal);
       if (field) field.addEventListener('input', autoSaveSettingsFromForm);
@@ -6146,35 +6343,12 @@
 
   let countdownTimerId = null;
   let nextCheckAt = 0;
+  let scheduledMinutesKey = '';
   let isCheckingProducts = false;
-  let checkerInitialized = false;
   let lastCountdownText = '';
-  let checkerLastProducts = [];
-
-  function checkIntervalMs() {
-    return Math.max(1, currentSettings.checkInterval || 5) * 60 * 1000;
-  }
 
   function currentDataKind() {
     return PAGE === 'merch' ? 'merch' : 'flower';
-  }
-
-  function readNextCheckAt() {
-    try {
-      const value = Number(localStorage.getItem(NEXT_CHECK_KEY));
-      return Number.isFinite(value) && value > 0 ? value : 0;
-    } catch {
-      return 0;
-    }
-  }
-
-  function writeNextCheckAt(timestamp) {
-    nextCheckAt = timestamp;
-    try {
-      localStorage.setItem(NEXT_CHECK_KEY, String(timestamp));
-    } catch {
-      /* ignore storage errors */
-    }
   }
 
   function updateCountdownDisplay() {
@@ -6192,37 +6366,32 @@
     if (wrapper) wrapper.setAttribute('aria-label', `Next Check in: ${text}`);
   }
 
-  // Schedule the next product check from now. The time is saved so both pages share one
-  // countdown that keeps running when you move between Flower and Merchandise.
-  function rescheduleCountdown() {
-    writeNextCheckAt(Date.now() + checkIntervalMs());
+  // Every open page counts down to the same UTC refresh times from the product history
+  // file, so the timer stays in step for all visitors and across both pages.
+  function scheduleNextCheck() {
+    nextCheckAt = nextRefreshSlot(Date.now());
+    scheduledMinutesKey = getRefreshMinutes().join(',');
     updateCountdownDisplay();
   }
 
+  function syncScheduleFromHistory() {
+    if (!countdownTimerId || isCheckingProducts) return;
+    if (getRefreshMinutes().join(',') !== scheduledMinutesKey) scheduleNextCheck();
+  }
+
   function tickCountdown() {
-    if (!nextCheckAt) rescheduleCountdown();
+    if (!nextCheckAt) scheduleNextCheck();
     if (Date.now() >= nextCheckAt && !isCheckingProducts) runUpdateCheck();
     updateCountdownDisplay();
   }
 
   function startCountdownTicker() {
     if (countdownTimerId) return;
-    updateCountdownDisplay();
+    scheduleNextCheck();
     countdownTimerId = setInterval(tickCountdown, 250);
   }
 
-  function initUpdateChecker(products) {
-    checkerLastProducts = JSON.parse(JSON.stringify(products || []));
-    checkerInitialized = checkerLastProducts.length > 0;
-    const now = Date.now();
-    const savedNext = readNextCheckAt();
-    // Keep the shared countdown when it is still ahead and inside one interval;
-    // otherwise start a fresh interval from this page load.
-    if (savedNext > now && savedNext <= now + checkIntervalMs() + 1000) {
-      nextCheckAt = savedNext;
-    } else {
-      writeNextCheckAt(now + checkIntervalMs());
-    }
+  function initUpdateChecker() {
     startCountdownTicker();
   }
 
@@ -6264,68 +6433,509 @@
     return slots;
   }
 
-  // Finds every change in the list. Ntfy filters and events are applied later, and the
-  // in-browser panel uses the whole list.
-  function detectProductChanges(oldProducts, newProducts) {
-    const changes = { new: [], stockChanged: [], removed: [] };
-    const oldByHandle = new Map(oldProducts.map(product => [product.handle, product]));
-    const newByHandle = new Map(newProducts.map(product => [product.handle, product]));
+  /* ---- Change notifications from the GitHub product history file ---- */
 
-    newProducts.forEach(product => {
-      if (!oldByHandle.has(product.handle)) changes.new.push(product);
+  const emptyHistoryChanges = () => ({ new: [], stockChanged: [], removed: [] });
+
+  function readSeenChangeIds() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(PRODUCT_CHANGE_SEEN_KEY) || '{}');
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+      const seen = {};
+      ['flower', 'merch'].forEach(kind => {
+        if (Number.isInteger(raw[kind]) && raw[kind] >= 0) seen[kind] = raw[kind];
+      });
+      return seen;
+    } catch (error) {
+      return {};
+    }
+  }
+
+  function writeSeenChangeIds(seen) {
+    try {
+      localStorage.setItem(PRODUCT_CHANGE_SEEN_KEY, JSON.stringify(seen));
+    } catch (error) {
+      /* ignore storage errors */
+    }
+  }
+
+  // Reads the change updates that this browser has not seen yet. The first read on a
+  // browser saves the current file as the starting point, so old changes stay quiet.
+  function collectHistoryChanges(kind) {
+    const result = { changes: emptyHistoryChanges(), hasUpdates: false, baseline: false };
+    const data = productHistoryStore.data;
+    if (!data) return result;
+    const latestId = data.changeId || 0;
+    const seen = readSeenChangeIds();
+    if (!Number.isInteger(seen[kind])) {
+      seen[kind] = latestId;
+      writeSeenChangeIds(seen);
+      result.baseline = true;
+      return result;
+    }
+    const previousId = seen[kind];
+    if (latestId <= previousId) return result;
+    const updates = (data.updates || []).filter(update => update.kind === kind && update.id > previousId);
+    result.hasUpdates = updates.length > 0;
+    if (updates.length) {
+      result.changes = kind === 'merch' ? buildMerchChangesFromUpdates(updates) : buildFlowerChangesFromUpdates(updates);
+    }
+    seen[kind] = latestId;
+    writeSeenChangeIds(seen);
+    return result;
+  }
+
+  // Builds a processed flower variant from a history line (tier|weight) and a price.
+  function historyFlowerVariant(handle, key, priceCents, available, baseTier) {
+    const [tier, weight] = String(key).split('|');
+    const base = BASE_TIERS.includes(baseTier) ? baseTier : (tier === SMALLS_TIER ? 'Essential' : tier);
+    const rawProduct = {
+      id: handle,
+      handle,
+      title: '',
+      tags: [],
+      options: [],
+      images: [],
+      variants: [{
+        id: `${handle}|${key}`,
+        title: '',
+        option1: weight,
+        option2: base,
+        option3: null,
+        price: (priceCents / 100).toFixed(2),
+        compare_at_price: null,
+        available: !!available
+      }]
+    };
+    return processFlowerVariants(rawProduct, { splitSmalls: true })[0] || null;
+  }
+
+  function historyFlowerProduct(handle, title, lines) {
+    const variants = [];
+    (lines || []).forEach(line => {
+      if (!(line.priceCents > 0)) return;
+      const variant = historyFlowerVariant(handle, line.key, line.priceCents, line.available, line.baseTier);
+      if (variant) variants.push(variant);
     });
+    return { id: handle, handle, title: title || handle, tags: [], options: [], images: [], variants };
+  }
 
-    newProducts.forEach(newProduct => {
-      const oldProduct = oldByHandle.get(newProduct.handle);
-      if (!oldProduct) return;
-
-      const oldVariants = firstVariantBySlot(oldProduct);
-      const newVariants = firstVariantBySlot(newProduct);
-      const changedVariants = [];
-
-      // Slots that disappear or drop to a $0.00 price are no longer in stock.
-      oldVariants.forEach((oldVariant, key) => {
-        if (newVariants.has(key) || !oldVariant.available) return;
+  function historyFlowerChangedProduct(handle, title, variants) {
+    const changedVariants = [];
+    const matchVariants = [];
+    (variants || []).forEach(entry => {
+      if (entry.isNew) {
+        const variant = historyFlowerVariant(handle, entry.key, entry.priceCents, entry.available, entry.baseTier);
+        if (!variant) return;
+        changedVariants.push({ ...variant, isNewVariant: true });
+        matchVariants.push(variant);
+        return;
+      }
+      if (entry.isRemoved) {
+        const oldPrice = entry.oldPriceCents || entry.priceCents;
+        const variant = historyFlowerVariant(handle, entry.key, oldPrice, true, entry.baseTier);
+        if (!variant) return;
         changedVariants.push({
-          ...oldVariant,
+          ...variant,
           priceNumber: 0,
           price: '0.00',
           available: false,
-          oldPrice: oldVariant.priceNumber,
+          oldPrice: oldPrice / 100,
           oldAvailable: true,
           isRemovedVariant: true
         });
-      });
+        matchVariants.push(variant);
+        return;
+      }
+      const variant = historyFlowerVariant(handle, entry.key, entry.priceCents, entry.available, entry.baseTier);
+      if (!variant) return;
+      changedVariants.push({ ...variant, oldPrice: entry.oldPriceCents / 100, oldAvailable: !!entry.oldAvailable });
+      matchVariants.push(variant);
+    });
+    return {
+      id: handle,
+      handle,
+      title: title || handle,
+      tags: [],
+      options: [],
+      images: [],
+      variants: matchVariants,
+      changedVariants
+    };
+  }
 
-      newVariants.forEach((newVariant, key) => {
-        const oldVariant = oldVariants.get(key);
-
-        if (!oldVariant) {
-          changedVariants.push({ ...newVariant, isNewVariant: true });
-          return;
-        }
-
-        const availabilityChanged = oldVariant.available !== newVariant.available;
-        const priceChanged = oldVariant.priceNumber !== newVariant.priceNumber && (oldVariant.available || newVariant.available);
-
-        if (availabilityChanged || priceChanged) {
-          changedVariants.push({
-            ...newVariant,
-            oldPrice: oldVariant.priceNumber,
-            oldAvailable: oldVariant.available
-          });
-        }
-      });
-
-      if (changedVariants.length) {
-        changes.stockChanged.push({ ...newProduct, changedVariants });
+  function diffFlowerHistoryLines(baseline, finalLines) {
+    const variants = [];
+    const keys = new Set([...baseline.keys(), ...finalLines.keys()]);
+    keys.forEach(key => {
+      const before = baseline.get(key);
+      const after = finalLines.get(key);
+      if (before && !after) {
+        if (!before.available) return;
+        variants.push({
+          key, isRemoved: true, priceCents: before.priceCents, available: false,
+          oldPriceCents: before.priceCents, oldAvailable: true, baseTier: before.baseTier || ''
+        });
+        return;
+      }
+      if (!before && after) {
+        variants.push({ key, isNew: true, priceCents: after.priceCents, available: !!after.available, baseTier: after.baseTier || '' });
+        return;
+      }
+      const oldAvailable = !!before.available;
+      const newAvailable = !!after.available;
+      const availabilityChanged = oldAvailable !== newAvailable;
+      const priceChanged = before.priceCents !== after.priceCents && (oldAvailable || newAvailable);
+      if (availabilityChanged || priceChanged) {
+        variants.push({
+          key, priceCents: after.priceCents, available: newAvailable,
+          oldPriceCents: before.priceCents, oldAvailable, baseTier: after.baseTier || before.baseTier || ''
+        });
       }
     });
+    return variants;
+  }
 
-    oldProducts.forEach(oldProduct => {
-      if (!newByHandle.has(oldProduct.handle)) changes.removed.push(oldProduct);
+  // Folds line events for the same slot into one visible change.
+  function foldFlowerHistoryEvents(events) {
+    const slots = new Map();
+    events.forEach(entry => {
+      let slot = slots.get(entry.key);
+      if (!slot) {
+        slot = { key: entry.key, baseTier: '', isNew: false, removed: false, start: null, cur: null };
+        slots.set(entry.key, slot);
+      }
+      if (entry.baseTier) slot.baseTier = entry.baseTier;
+      if (entry.isNew) {
+        slot.isNew = true;
+        slot.removed = false;
+        slot.start = null;
+        slot.cur = { priceCents: entry.priceCents, available: !!entry.available };
+        return;
+      }
+      if (entry.isRemoved) {
+        if (!slot.isNew && !slot.start) {
+          slot.start = { priceCents: entry.oldPriceCents || entry.priceCents, available: !!entry.oldAvailable };
+        }
+        slot.removed = true;
+        slot.cur = null;
+        return;
+      }
+      if (!slot.isNew && !slot.start) {
+        slot.start = { priceCents: entry.oldPriceCents, available: !!entry.oldAvailable };
+      }
+      slot.removed = false;
+      slot.cur = { priceCents: entry.priceCents, available: !!entry.available };
+    });
+    const out = [];
+    slots.forEach(slot => {
+      if (slot.isNew) {
+        if (!slot.removed && slot.cur) {
+          out.push({ key: slot.key, isNew: true, priceCents: slot.cur.priceCents, available: slot.cur.available, baseTier: slot.baseTier });
+        }
+        return;
+      }
+      if (!slot.start) return;
+      if (slot.removed || !slot.cur) {
+        if (slot.start.available) {
+          out.push({
+            key: slot.key, isRemoved: true, priceCents: slot.start.priceCents, available: false,
+            oldPriceCents: slot.start.priceCents, oldAvailable: true, baseTier: slot.baseTier
+          });
+        }
+        return;
+      }
+      const availabilityChanged = slot.start.available !== slot.cur.available;
+      const priceChanged = slot.start.priceCents !== slot.cur.priceCents && (slot.start.available || slot.cur.available);
+      if (availabilityChanged || priceChanged) {
+        out.push({
+          key: slot.key, priceCents: slot.cur.priceCents, available: slot.cur.available,
+          oldPriceCents: slot.start.priceCents, oldAvailable: slot.start.available, baseTier: slot.baseTier
+        });
+      }
+    });
+    return out;
+  }
+
+  function buildFlowerChangesFromUpdates(updates) {
+    const handles = new Map();
+    let order = 0;
+    const getState = (handle, title) => {
+      if (!handles.has(handle)) handles.set(handle, { handle, title: title || handle, order: order++, events: [] });
+      const state = handles.get(handle);
+      if (title) state.title = title;
+      return state;
+    };
+    updates.forEach(update => {
+      (update.added || []).forEach(item => getState(item.handle, item.title).events.push({ type: 'added', lines: item.lines || [] }));
+      (update.changed || []).forEach(item => {
+        const state = getState(item.handle, item.title);
+        (item.variants || []).forEach(entry => state.events.push({ type: 'line', entry }));
+      });
+      (update.removed || []).forEach(item => getState(item.handle, item.title).events.push({ type: 'removed', lines: item.lines || [] }));
     });
 
+    const changes = emptyHistoryChanges();
+    [...handles.values()].sort((a, b) => a.order - b.order).forEach(state => {
+      const productEvents = state.events.filter(event => event.type !== 'line');
+      const firstProduct = productEvents[0] || null;
+      const lastProduct = productEvents[productEvents.length - 1] || null;
+
+      // Added and removed again in the same unseen window: no net change.
+      if (firstProduct && firstProduct.type === 'added' && lastProduct.type === 'removed') return;
+
+      if (lastProduct && lastProduct.type === 'removed') {
+        changes.removed.push(historyFlowerProduct(state.handle, state.title, lastProduct.lines));
+        return;
+      }
+
+      if (lastProduct && lastProduct.type === 'added') {
+        const lastIndex = state.events.lastIndexOf(lastProduct);
+        const finalLines = new Map();
+        (lastProduct.lines || []).forEach(line => finalLines.set(line.key, { ...line }));
+        state.events.slice(lastIndex + 1).forEach(event => {
+          if (event.type !== 'line') return;
+          const entry = event.entry;
+          if (entry.isRemoved) finalLines.delete(entry.key);
+          else finalLines.set(entry.key, { key: entry.key, priceCents: entry.priceCents, available: !!entry.available, baseTier: entry.baseTier || '' });
+        });
+        if (!firstProduct || firstProduct.type === 'added') {
+          const product = historyFlowerProduct(state.handle, state.title, Array.from(finalLines.values()));
+          if (product.variants.length) changes.new.push(product);
+          return;
+        }
+        // Removed and then listed again: compare the old lines with the new lines.
+        const baseline = new Map();
+        (firstProduct.lines || []).forEach(line => baseline.set(line.key, line));
+        const variants = diffFlowerHistoryLines(baseline, finalLines);
+        if (variants.length) changes.stockChanged.push(historyFlowerChangedProduct(state.handle, state.title, variants));
+        return;
+      }
+
+      const lineEvents = state.events.filter(event => event.type === 'line').map(event => event.entry);
+      const variants = foldFlowerHistoryEvents(lineEvents);
+      if (variants.length) changes.stockChanged.push(historyFlowerChangedProduct(state.handle, state.title, variants));
+    });
+    return changes;
+  }
+
+  function historyMerchVariant(entry) {
+    return {
+      id: entry.id || entry.label,
+      title: '',
+      option1: '',
+      option2: '',
+      option3: '',
+      price: (entry.priceCents / 100).toFixed(2),
+      compare_at_price: null,
+      available: !!entry.available,
+      label: entry.label
+    };
+  }
+
+  function historyMerchChangedProduct(handle, title, variants) {
+    const changedVariants = [];
+    (variants || []).forEach(entry => {
+      const label = entry.label || 'Option';
+      if (entry.isNew) {
+        changedVariants.push({
+          label, priceNumber: entry.priceCents / 100, price: (entry.priceCents / 100).toFixed(2),
+          available: !!entry.available, isNewVariant: true
+        });
+        return;
+      }
+      if (entry.isRemoved) {
+        const oldPriceCents = entry.oldPriceCents || entry.priceCents;
+        changedVariants.push({
+          label, priceNumber: 0, price: '0.00', available: false,
+          oldPrice: oldPriceCents / 100, oldAvailable: true, isRemovedVariant: true
+        });
+        return;
+      }
+      changedVariants.push({
+        label, priceNumber: entry.priceCents / 100, price: (entry.priceCents / 100).toFixed(2),
+        available: !!entry.available, oldPrice: entry.oldPriceCents / 100, oldAvailable: !!entry.oldAvailable
+      });
+    });
+    return {
+      id: handle,
+      handle,
+      title: title || handle,
+      tags: [],
+      options: [],
+      images: [],
+      variants: changedVariants.slice(),
+      changedVariants
+    };
+  }
+
+  function diffMerchHistoryVariants(baseline, finalVariants) {
+    const variants = [];
+    const ids = new Set([...baseline.keys(), ...finalVariants.keys()]);
+    ids.forEach(id => {
+      const before = baseline.get(id);
+      const after = finalVariants.get(id);
+      if (before && !after) {
+        if (!before.available) return;
+        variants.push({
+          id, label: before.label, priceCents: before.priceCents, available: false,
+          oldPriceCents: before.priceCents, oldAvailable: true, isNew: false, isRemoved: true
+        });
+        return;
+      }
+      if (!before && after) {
+        variants.push({
+          id, label: after.label, priceCents: after.priceCents, available: !!after.available,
+          oldPriceCents: 0, oldAvailable: false, isNew: true, isRemoved: false
+        });
+        return;
+      }
+      const oldAvailable = !!before.available;
+      const newAvailable = !!after.available;
+      const availabilityChanged = oldAvailable !== newAvailable;
+      const priceChanged = before.priceCents !== after.priceCents && (oldAvailable || newAvailable);
+      if (availabilityChanged || priceChanged) {
+        variants.push({
+          id, label: after.label || before.label, priceCents: after.priceCents, available: newAvailable,
+          oldPriceCents: before.priceCents, oldAvailable, isNew: false, isRemoved: false
+        });
+      }
+    });
+    return variants;
+  }
+
+  // Folds option events for the same merchandise option into one visible change.
+  function foldMerchHistoryEvents(events) {
+    const slots = new Map();
+    events.forEach(entry => {
+      const key = entry.id || entry.label;
+      let slot = slots.get(key);
+      if (!slot) {
+        slot = { id: entry.id || '', label: entry.label || 'Option', isNew: false, removed: false, start: null, cur: null };
+        slots.set(key, slot);
+      }
+      if (entry.label) slot.label = entry.label;
+      if (entry.isNew) {
+        slot.isNew = true;
+        slot.removed = false;
+        slot.start = null;
+        slot.cur = { priceCents: entry.priceCents, available: !!entry.available };
+        return;
+      }
+      if (entry.isRemoved) {
+        if (!slot.isNew && !slot.start) {
+          slot.start = { priceCents: entry.oldPriceCents || entry.priceCents, available: !!entry.oldAvailable };
+        }
+        slot.removed = true;
+        slot.cur = null;
+        return;
+      }
+      if (!slot.isNew && !slot.start) {
+        slot.start = { priceCents: entry.oldPriceCents, available: !!entry.oldAvailable };
+      }
+      slot.removed = false;
+      slot.cur = { priceCents: entry.priceCents, available: !!entry.available };
+    });
+    const out = [];
+    slots.forEach(slot => {
+      if (slot.isNew) {
+        if (!slot.removed && slot.cur) {
+          out.push({
+            id: slot.id, label: slot.label, priceCents: slot.cur.priceCents, available: slot.cur.available,
+            oldPriceCents: 0, oldAvailable: false, isNew: true, isRemoved: false
+          });
+        }
+        return;
+      }
+      if (!slot.start) return;
+      if (slot.removed || !slot.cur) {
+        if (slot.start.available) {
+          out.push({
+            id: slot.id, label: slot.label, priceCents: slot.start.priceCents, available: false,
+            oldPriceCents: slot.start.priceCents, oldAvailable: true, isNew: false, isRemoved: true
+          });
+        }
+        return;
+      }
+      const availabilityChanged = slot.start.available !== slot.cur.available;
+      const priceChanged = slot.start.priceCents !== slot.cur.priceCents && (slot.start.available || slot.cur.available);
+      if (availabilityChanged || priceChanged) {
+        out.push({
+          id: slot.id, label: slot.label, priceCents: slot.cur.priceCents, available: slot.cur.available,
+          oldPriceCents: slot.start.priceCents, oldAvailable: slot.start.available, isNew: false, isRemoved: false
+        });
+      }
+    });
+    return out;
+  }
+
+  function buildMerchChangesFromUpdates(updates) {
+    const handles = new Map();
+    let order = 0;
+    const getState = (handle, title) => {
+      if (!handles.has(handle)) handles.set(handle, { handle, title: title || handle, order: order++, events: [] });
+      const state = handles.get(handle);
+      if (title) state.title = title;
+      return state;
+    };
+    updates.forEach(update => {
+      (update.added || []).forEach(item => getState(item.handle, item.title).events.push({ type: 'added', variants: item.variants || [] }));
+      (update.changed || []).forEach(item => {
+        const state = getState(item.handle, item.title);
+        (item.variants || []).forEach(entry => state.events.push({ type: 'variant', entry }));
+      });
+      (update.removed || []).forEach(item => getState(item.handle, item.title).events.push({ type: 'removed' }));
+    });
+
+    const changes = emptyHistoryChanges();
+    [...handles.values()].sort((a, b) => a.order - b.order).forEach(state => {
+      const productEvents = state.events.filter(event => event.type !== 'variant');
+      const firstProduct = productEvents[0] || null;
+      const lastProduct = productEvents[productEvents.length - 1] || null;
+
+      if (firstProduct && firstProduct.type === 'added' && lastProduct.type === 'removed') return;
+
+      if (lastProduct && lastProduct.type === 'removed') {
+        changes.removed.push({ id: state.handle, handle: state.handle, title: state.title, tags: [], options: [], images: [], variants: [] });
+        return;
+      }
+
+      if (lastProduct && lastProduct.type === 'added') {
+        const lastIndex = state.events.lastIndexOf(lastProduct);
+        const finalVariants = new Map();
+        (lastProduct.variants || []).forEach(variant => {
+          const id = variant.id || variant.label;
+          finalVariants.set(id, { id: variant.id || '', label: variant.label, priceCents: variant.priceCents, available: !!variant.available });
+        });
+        state.events.slice(lastIndex + 1).forEach(event => {
+          if (event.type !== 'variant') return;
+          const entry = event.entry;
+          const id = entry.id || entry.label;
+          if (entry.isRemoved) finalVariants.delete(id);
+          else finalVariants.set(id, { id: entry.id, label: entry.label, priceCents: entry.priceCents, available: !!entry.available });
+        });
+        if (!firstProduct || firstProduct.type === 'added') {
+          const variants = Array.from(finalVariants.values()).map(entry => ({
+            id: entry.id || entry.label, title: '', option1: '', option2: '', option3: '',
+            price: (entry.priceCents / 100).toFixed(2), compare_at_price: null, available: !!entry.available, label: entry.label
+          }));
+          changes.new.push({ id: state.handle, handle: state.handle, title: state.title, tags: [], options: [], images: [], variants });
+          return;
+        }
+        const baseline = new Map();
+        (firstProduct.variants || []).forEach(variant => {
+          const id = variant.id || variant.label;
+          baseline.set(id, { id: variant.id || '', label: variant.label, priceCents: variant.priceCents, available: !!variant.available });
+        });
+        const variants = diffMerchHistoryVariants(baseline, finalVariants);
+        if (variants.length) changes.stockChanged.push(historyMerchChangedProduct(state.handle, state.title, variants));
+        return;
+      }
+
+      const variantEvents = state.events.filter(event => event.type === 'variant').map(event => event.entry);
+      const variants = foldMerchHistoryEvents(variantEvents);
+      if (variants.length) changes.stockChanged.push(historyMerchChangedProduct(state.handle, state.title, variants));
+    });
     return changes;
   }
 
@@ -6530,89 +7140,6 @@
     if (kind === 'merch') return variant.label || 'Option';
     if (variant.correctedTier === SMALLS_TIER) return SMALLS_TIER;
     return `${variant.correctedTier || ''} ${formatWeight(variant.correctedWeight)}`.trim();
-  }
-
-  function merchVariantChangeLabel(product, variant) {
-    const options = getMerchOptions(product);
-    const values = getVariantOptionValues(variant).map(value => String(value ?? '').trim());
-    const isGeneric = value => !value || /^(one size|onesize|os|default title)$/i.test(value);
-    const parts = [];
-    values.forEach((value, index) => {
-      if (isGeneric(value)) return;
-      const option = options[index];
-      // A single-value option adds no information when the product has other options.
-      if (option && option.values.length <= 1 && options.length > 1) return;
-      parts.push(value);
-    });
-    if (!parts.length) {
-      const fallback = values.find(value => !isGeneric(value));
-      if (fallback) parts.push(fallback);
-    }
-    return parts.join(' / ');
-  }
-
-  // Merchandise changes for the panel: new products, new options, stock changes, price changes, and removed products.
-  function detectMerchChanges(oldProducts, newProducts) {
-    const changes = { new: [], stockChanged: [], removed: [] };
-    const oldByHandle = new Map(oldProducts.map(product => [product.handle, product]));
-    const newByHandle = new Map(newProducts.map(product => [product.handle, product]));
-    const priceOf = variant => {
-      const value = parseFloat(variant && variant.price);
-      return Number.isFinite(value) ? value : 0;
-    };
-
-    newProducts.forEach(product => {
-      if (!oldByHandle.has(product.handle)) changes.new.push(product);
-    });
-
-    newProducts.forEach(newProduct => {
-      const oldProduct = oldByHandle.get(newProduct.handle);
-      if (!oldProduct) return;
-
-      const oldVariants = new Map((oldProduct.variants || []).map(variant => [String(variant.id), variant]));
-      const newVariants = new Map((newProduct.variants || []).map(variant => [String(variant.id), variant]));
-      const changedVariants = [];
-
-      // Options that disappear from the list are treated as out of stock.
-      (oldProduct.variants || []).forEach(oldVariant => {
-        if (newVariants.has(String(oldVariant.id)) || !oldVariant.available) return;
-        changedVariants.push({
-          ...oldVariant,
-          label: merchVariantChangeLabel(oldProduct, oldVariant),
-          priceNumber: 0,
-          available: false,
-          oldPrice: priceOf(oldVariant),
-          oldAvailable: true,
-          isRemovedVariant: true
-        });
-      });
-
-      (newProduct.variants || []).forEach(newVariant => {
-        const oldVariant = oldVariants.get(String(newVariant.id));
-        const priceNumber = priceOf(newVariant);
-        const available = !!newVariant.available;
-        const label = merchVariantChangeLabel(newProduct, newVariant);
-        if (!oldVariant) {
-          changedVariants.push({ ...newVariant, label, priceNumber, available, isNewVariant: true });
-          return;
-        }
-        const oldPrice = priceOf(oldVariant);
-        const oldAvailable = !!oldVariant.available;
-        const availabilityChanged = oldAvailable !== available;
-        const priceChanged = oldPrice !== priceNumber && (oldAvailable || available);
-        if (availabilityChanged || priceChanged) {
-          changedVariants.push({ ...newVariant, label, priceNumber, available, oldPrice, oldAvailable });
-        }
-      });
-
-      if (changedVariants.length) changes.stockChanged.push({ ...newProduct, changedVariants });
-    });
-
-    oldProducts.forEach(oldProduct => {
-      if (!newByHandle.has(oldProduct.handle)) changes.removed.push(oldProduct);
-    });
-
-    return changes;
   }
 
   function hasBrowserChanges(changes) {
@@ -7145,52 +7672,63 @@
       subtitle: `${label} · checked at ${formatBrowserNotificationTime()}`,
       tone: 'error',
       icon: 'alert',
-      bodyHtml: '<p class="bn-empty-text">The tracker could not reach LitFarms. It will try again at the next check.</p>'
+      bodyHtml: '<p class="bn-empty-text">The tracker could not reach LitFarms or GitHub. It will try again at the next check.</p>'
     });
   }
 
-  // Checks the products of the page that is open (Flower or Merchandise).
+  // Refreshes the products of the open page and reads new change updates from the GitHub
+  // product history file. Runs at each shared refresh time.
   async function runUpdateCheck() {
     if (isCheckingProducts) return;
     isCheckingProducts = true;
     const kind = currentDataKind();
+    let productsOk = false;
+    let historyOk = false;
 
     try {
-      const freshProducts = await fetchFreshProducts(kind);
-      // Without a previous snapshot (for example after a failed first load) this check
-      // becomes the baseline and reports no changes.
-      let browserChanges = { new: [], stockChanged: [], removed: [] };
-      if (kind === 'flower') {
-        const changes = checkerInitialized
-          ? detectProductChanges(checkerLastProducts, freshProducts)
-          : { new: [], stockChanged: [], removed: [] };
-        if (checkerInitialized) browserChanges = collectBrowserChanges(changes);
-        const changed = productSignature(checkerLastProducts) !== productSignature(freshProducts);
-        if (changes.new.length || changes.stockChanged.length || changes.removed.length) {
+      try {
+        const freshProducts = await fetchFreshProducts(kind);
+        if (kind === 'flower') {
+          const changed = productSignature(state.products) !== productSignature(freshProducts);
+          state.products = freshProducts;
+          if (changed) renderFlower();
+          runPriceTargetCheck();
+        } else {
+          const changed = productSignature(merchState.products) !== productSignature(freshProducts);
+          merchState.products = freshProducts;
+          if (changed) renderMerch();
+        }
+        productsOk = true;
+      } catch (error) {
+        console.warn('Product refresh failed:', error);
+      }
+
+      try {
+        await loadProductHistory(true);
+        if (productHistoryStore.failed) throw new Error('The product history file could not be loaded');
+        historyOk = true;
+      } catch (error) {
+        console.warn('Product change check failed:', error);
+      }
+
+      if (productsOk && historyOk) {
+        const historyResult = collectHistoryChanges(kind);
+        const changes = historyResult.changes;
+        const browserChanges = collectBrowserChanges(changes);
+        if (hasBrowserChanges(browserChanges)) showChangesBrowserNotification(kind, browserChanges);
+        else showNoChangesBrowserNotification(kind);
+        if (kind === 'flower' && historyResult.hasUpdates) {
           await handleChanges(changes);
         }
-        state.products = freshProducts;
-        if (changed) renderFlower();
-        checkerLastProducts = JSON.parse(JSON.stringify(freshProducts));
-        checkerInitialized = true;
-        runPriceTargetCheck();
       } else {
-        if (checkerInitialized) browserChanges = collectBrowserChanges(detectMerchChanges(checkerLastProducts, freshProducts));
-        const changed = productSignature(merchState.products) !== productSignature(freshProducts);
-        merchState.products = freshProducts;
-        checkerLastProducts = JSON.parse(JSON.stringify(freshProducts));
-        checkerInitialized = true;
-        if (changed) renderMerch();
+        showCheckFailedBrowserNotification(kind);
       }
-      if (hasBrowserChanges(browserChanges)) showChangesBrowserNotification(kind, browserChanges);
-      else showNoChangesBrowserNotification(kind);
     } catch (error) {
       console.warn('Product update check failed:', error);
       showCheckFailedBrowserNotification(kind);
     } finally {
       isCheckingProducts = false;
-      // The cache is written when the fetch finishes, so the next check starts from that same moment.
-      rescheduleCountdown();
+      scheduleNextCheck();
     }
   }
 
@@ -7212,10 +7750,8 @@
         merchState.products = freshProducts;
         renderMerch();
       }
-      checkerLastProducts = JSON.parse(JSON.stringify(freshProducts));
-      checkerInitialized = true;
       if (kind === 'flower') runPriceTargetCheck();
-      rescheduleCountdown();
+      await loadProductHistory(true);
       closeModal($('#settings-modal'));
       showToast(kind === 'flower'
         ? `Refreshed ${freshProducts.length} THC Compliant products`
@@ -7278,11 +7814,9 @@
         setLoading(false);
         renderMerch();
       }
-      checkerLastProducts = JSON.parse(JSON.stringify(freshProducts));
-      checkerInitialized = true;
       if (isFlower) runPriceTargetCheck();
-      if (!countdownTimerId) initUpdateChecker(freshProducts);
-      else rescheduleCountdown();
+      if (!countdownTimerId) initUpdateChecker();
+      await loadProductHistory(true);
       hideStatus();
     } catch (error) {
       console.error('Reload failed:', error);
@@ -7297,23 +7831,51 @@
     }
   }
 
-  async function refreshFlowerInBackground(cachedProducts) {
+  // Saved products are out of date once the shared refresh time has passed.
+  function isCacheStaleAtSharedTime(cacheTime) {
+    return !cacheTime || cacheTime < refreshSlotBefore(Date.now());
+  }
+
+  // Refreshes the saved products of the open page and shows the change updates that this
+  // browser has not seen yet from the product history file.
+  async function refreshInBackground() {
+    const kind = currentDataKind();
+    if (isCheckingProducts) return;
+    isCheckingProducts = true;
     try {
-      const freshProducts = await fetchFreshProducts('flower');
-      const previous = Array.isArray(cachedProducts) ? cachedProducts : state.products;
-      const changes = collectBrowserChanges(detectProductChanges(previous, freshProducts));
-      const changed = productSignature(state.products) !== productSignature(freshProducts);
-      state.products = freshProducts;
-      checkerLastProducts = JSON.parse(JSON.stringify(freshProducts));
-      checkerInitialized = freshProducts.length > 0;
-      if (changed) renderFlower();
-      hideStatus();
-      runPriceTargetCheck();
-      // The cache holds the last snapshot, so these are the changes since the last visit.
-      if (hasBrowserChanges(changes)) showChangesBrowserNotification('flower', changes, { fromVisit: true });
+      try {
+        const freshProducts = await fetchFreshProducts(kind);
+        if (kind === 'flower') {
+          const changed = productSignature(state.products) !== productSignature(freshProducts);
+          state.products = freshProducts;
+          if (changed) renderFlower();
+          virtualCart.enrichFromProducts(state.products);
+          hideStatus();
+          runPriceTargetCheck();
+        } else {
+          const changed = productSignature(merchState.products) !== productSignature(freshProducts);
+          merchState.products = freshProducts;
+          if (changed) renderMerch();
+          hideStatus();
+        }
+      } catch (error) {
+        console.warn('Background refresh failed:', error);
+        showStatus(kind === 'flower'
+          ? 'Unable to refresh products. Showing saved products.'
+          : 'Unable to refresh merchandise. Showing saved products.', 'warning', true);
+      }
+      await loadProductHistory(true);
+      if (!productHistoryStore.failed) {
+        const historyResult = collectHistoryChanges(kind);
+        const changes = historyResult.changes;
+        const browserChanges = collectBrowserChanges(changes);
+        if (hasBrowserChanges(browserChanges)) showChangesBrowserNotification(kind, browserChanges, { fromVisit: true });
+        if (kind === 'flower' && historyResult.hasUpdates) await handleChanges(changes);
+      }
     } catch (error) {
-      console.warn('Background refresh failed:', error);
-      showStatus('Unable to refresh products. Showing saved products.', 'warning', true);
+      console.warn('Background update check failed:', error);
+    } finally {
+      isCheckingProducts = false;
     }
   }
 
@@ -7328,8 +7890,9 @@
       setLoading(false);
       renderFlower();
       virtualCart.enrichFromProducts(state.products);
-      initUpdateChecker(cached.products);
-      if (Date.now() - cached.time > CACHE_DURATION) refreshFlowerInBackground(cached.products);
+      initUpdateChecker();
+      loadProductHistory().then(() => syncScheduleFromHistory());
+      if (isCacheStaleAtSharedTime(cached.time)) refreshInBackground();
       else runPriceTargetCheck();
       return;
     }
@@ -7341,33 +7904,18 @@
       setLoading(false);
       renderFlower();
       virtualCart.enrichFromProducts(state.products);
-      initUpdateChecker(freshProducts);
+      initUpdateChecker();
+      await loadProductHistory();
+      syncScheduleFromHistory();
+      collectHistoryChanges('flower');
       runPriceTargetCheck();
     } catch (error) {
       console.error('Initial flower load failed:', error);
       setLoading(false);
       renderLoadError(error);
-      // Keep the countdown and update checks running so the page recovers on its own.
-      initUpdateChecker([]);
-    }
-  }
-
-  async function refreshMerchInBackground(cachedProducts) {
-    try {
-      const freshProducts = await fetchFreshProducts('merch');
-      const previous = Array.isArray(cachedProducts) ? cachedProducts : merchState.products;
-      const changes = collectBrowserChanges(detectMerchChanges(previous, freshProducts));
-      const changed = productSignature(merchState.products) !== productSignature(freshProducts);
-      merchState.products = freshProducts;
-      checkerLastProducts = JSON.parse(JSON.stringify(freshProducts));
-      checkerInitialized = freshProducts.length > 0;
-      if (changed) renderMerch();
-      hideStatus();
-      // The cache holds the last snapshot, so these are the changes since the last visit.
-      if (hasBrowserChanges(changes)) showChangesBrowserNotification('merch', changes, { fromVisit: true });
-    } catch (error) {
-      console.warn('Background merchandise refresh failed:', error);
-      showStatus('Unable to refresh merchandise. Showing saved products.', 'warning', true);
+      // Keep the countdown running so the page recovers on its own.
+      initUpdateChecker();
+      loadProductHistory();
     }
   }
 
@@ -7380,8 +7928,9 @@
       merchState.products = cached.products;
       setLoading(false);
       renderMerch();
-      initUpdateChecker(cached.products);
-      if (Date.now() - cached.time > CACHE_DURATION) refreshMerchInBackground(cached.products);
+      initUpdateChecker();
+      loadProductHistory().then(() => syncScheduleFromHistory());
+      if (isCacheStaleAtSharedTime(cached.time)) refreshInBackground();
       return;
     }
 
@@ -7391,13 +7940,17 @@
       merchState.products = freshProducts;
       setLoading(false);
       renderMerch();
-      initUpdateChecker(freshProducts);
+      initUpdateChecker();
+      await loadProductHistory();
+      syncScheduleFromHistory();
+      collectHistoryChanges('merch');
     } catch (error) {
       console.error('Initial merchandise load failed:', error);
       setLoading(false);
       renderLoadError(error);
-      // Keep the countdown and update checks running so the page recovers on its own.
-      initUpdateChecker([]);
+      // Keep the countdown running so the page recovers on its own.
+      initUpdateChecker();
+      loadProductHistory();
     }
   }
 
@@ -7490,21 +8043,13 @@
     window.scrollTo({ top: 0, behavior: motionDisabled() ? 'auto' : 'smooth' });
   }
 
-  // Keep settings and the shared check countdown in sync with other open tabs and pages.
+  // Keep settings in sync with other open tabs and pages.
   function initStorageSync() {
     window.addEventListener('storage', event => {
       if (event.key === SETTINGS_KEY || event.key === null) {
-        const oldInterval = currentSettings.checkInterval;
         loadSettings();
-        if (oldInterval !== currentSettings.checkInterval) rescheduleCountdown();
         const modal = $('#settings-modal');
         if (modal && modal.classList.contains('open')) populateSettingsForm();
-      } else if (event.key === NEXT_CHECK_KEY) {
-        const savedNext = readNextCheckAt();
-        if (savedNext > 0) {
-          nextCheckAt = savedNext;
-          updateCountdownDisplay();
-        }
       }
     });
     document.addEventListener('visibilitychange', () => {

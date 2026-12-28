@@ -9,8 +9,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,600;0,700;0,800;1,600;1,700;1,800;1,900&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=3.11.1">
-  <script src="appearance.js?v=3.11.1"></script>
+  <link rel="stylesheet" href="style.css?v=3.12.0">
+  <script src="appearance.js?v=3.12.0"></script>
   <script>
     (function () {
       try {
@@ -63,7 +63,7 @@
         <div class="live-status" role="timer" aria-label="Next Check in countdown">
           <span class="live-dot" aria-hidden="true"></span>
           <span class="live-label" aria-hidden="true"><span class="live-label-text">Next Check in</span></span>
-          <span class="countdown-time">5:00</span>
+          <span class="countdown-time">--:--</span>
         </div>
         <button id="settings-button" class="icon-btn" type="button" title="Settings and notifications" aria-label="Open settings">
           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -217,19 +217,11 @@
           <div class="settings-section">
             <h3>Product Updates</h3>
             <div class="settings-field">
-              <label for="check-interval" class="settings-label">Check for product changes</label>
-              <div class="settings-input-group">
-                <input type="number" id="check-interval" class="settings-input" min="1" max="240" value="5" placeholder="5">
-                <span class="settings-input-suffix">minutes</span>
-              </div>
-              <small class="settings-help-text">How often to check LitFarms for new products, stock changes and price changes. The countdown in the top bar shows the time to the next check.</small>
-            </div>
-            <div class="settings-field">
               <button id="force-refresh-btn" class="settings-button secondary" type="button">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
                 Force Refresh Products
               </button>
-              <small class="settings-help-text">Clear the saved product cache and fetch fresh data from LitFarms now.</small>
+              <small class="settings-help-text">Clear the saved product cache and fetch fresh data from LitFarms and GitHub now.</small>
             </div>
           </div>
 
@@ -544,12 +536,12 @@
             <details class="settings-section help-item" open>
               <summary>How alerts work</summary>
               <div class="help-body">
-                <p>LitFarms Tracker checks for product changes in this browser tab. Keep a tracker tab open to get alerts. The check runs at the Update Frequency on the General tab.</p>
+                <p>LitFarms Tracker checks LitFarms for changes on a shared 15-minute schedule. The GitHub check runs at :07, :22, :37 and :52 UTC and saves each change to the product history file. Open pages refresh 2 minutes later, at :09, :24, :39 and :54 UTC, so every visitor counts down to the same times and reads the same changes. Keep a tracker tab open to get in-browser notifications.</p>
                 <ol>
                   <li>Open the <strong>Notifications</strong> tab. Use the <strong>In-Browser</strong> panel for notices on this page, or the <strong>Ntfy</strong> panel for phone and email alerts.</li>
                   <li>Set up a channel. Add an Ntfy topic for app alerts or an email address for email alerts. Each channel turns on when it is set up.</li>
                   <li>Pick events in each alert tab. Flower Filters and Specific Products only affect Ntfy alerts.</li>
-                  <li>Watch the countdown in the top bar. At 0:00, the tracker checks LitFarms.</li>
+                  <li>Watch the countdown in the top bar. At 0:00, the tracker refreshes the page and reads new changes from GitHub.</li>
                 </ol>
                 <button class="settings-button secondary settings-button-compact" type="button" data-goto-tab="notifications">Open Notification Settings</button>
               </div>
@@ -577,7 +569,7 @@
                 <ul>
                   <li><strong>Clean read mode</strong> is on by default. It groups changes in plain words under <strong>Added</strong>, <strong>Changed</strong>, and <strong>Removed</strong>, and turns off the in-browser event switches.</li>
                   <li>Turn clean read mode off to pick New Products, Stock &amp; Price Changes, and Removed Products for in-browser notifications.</li>
-                  <li>When the countdown reaches 0:00, the panel shows what the check found, <strong>No changes</strong>, or <strong>Check failed</strong>.</li>
+                  <li>When the countdown reaches 0:00, the panel shows the changes from the GitHub product history file, <strong>No changes</strong>, or <strong>Check failed</strong>.</li>
                   <li>In-browser notifications show every product change, including removed products. Flower Filters and Specific Products do not affect them, and every change is listed in full.</li>
                   <li>Notifications stay until you close them with X. When a new one arrives, older product updates fold into a short header. Click the header to open it again.</li>
                 </ul>
@@ -613,7 +605,7 @@
               <summary>Data and privacy</summary>
               <div class="help-body">
                 <ul>
-                  <li>This tracker has no account and no server of its own. Settings, filters, cart items and cached products stay in this browser.</li>
+                  <li>This tracker has no account and no server of its own. Settings, filters, cart items and cached products stay in this browser. The product history comes from GitHub.</li>
                   <li>App and email alerts go from this page to the Ntfy server. Your email address is sent only with that request.</li>
                   <li>Checkout finishes on litfarms.com. This is an independent, unofficial tracker and is not affiliated with LitFarms.</li>
                 </ul>
@@ -621,7 +613,7 @@
             </details>
           </div>
 
-          <p class="help-version">LitFarms Tracker &middot; Version 3.11.1 &middot; Unofficial product tracker</p>
+          <p class="help-version">LitFarms Tracker &middot; Version 3.12.0 &middot; Unofficial product tracker</p>
         </div>
       </div>
 
@@ -707,7 +699,7 @@
   <div id="browser-notification" class="browser-notification" role="status" aria-live="polite" aria-label="Product notifications" hidden></div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="coa.js?v=3.11.1"></script>
-  <script src="app.js?v=3.11.1"></script>
+  <script src="coa.js?v=3.12.0"></script>
+  <script src="app.js?v=3.12.0"></script>
 </body>
 </html>
