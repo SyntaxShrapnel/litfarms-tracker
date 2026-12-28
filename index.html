@@ -9,8 +9,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,600;0,700;0,800;1,600;1,700;1,800;1,900&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=3.12.0">
-  <script src="appearance.js?v=3.12.0"></script>
+  <link rel="stylesheet" href="style.css?v=3.12.1">
+  <script src="appearance.js?v=3.12.1"></script>
   <script>
     (function () {
       try {
@@ -536,7 +536,7 @@
             <details class="settings-section help-item" open>
               <summary>How alerts work</summary>
               <div class="help-body">
-                <p>LitFarms Tracker checks LitFarms for changes on a shared 15-minute schedule. The GitHub check runs at :07, :22, :37 and :52 UTC and saves each change to the product history file. Open pages refresh 2 minutes later, at :09, :24, :39 and :54 UTC, so every visitor counts down to the same times and reads the same changes. Keep a tracker tab open to get in-browser notifications.</p>
+                <p>LitFarms Tracker checks LitFarms for changes on a shared 15-minute schedule. The GitHub check runs at :07, :22, :37 and :52 UTC and saves each change to the product history file. Open pages refresh 2 minutes later, at :09, :24, :39 and :54 UTC, so every visitor counts down to the same times and reads the same changes. Keep a tracker tab open to get in-browser notifications at each check, or come back to the page later to see what changed while you were away.</p>
                 <ol>
                   <li>Open the <strong>Notifications</strong> tab. Use the <strong>In-Browser</strong> panel for notices on this page, or the <strong>Ntfy</strong> panel for phone and email alerts.</li>
                   <li>Set up a channel. Add an Ntfy topic for app alerts or an email address for email alerts. Each channel turns on when it is set up.</li>
@@ -570,6 +570,7 @@
                   <li><strong>Clean read mode</strong> is on by default. It groups changes in plain words under <strong>Added</strong>, <strong>Changed</strong>, and <strong>Removed</strong>, and turns off the in-browser event switches.</li>
                   <li>Turn clean read mode off to pick New Products, Stock &amp; Price Changes, and Removed Products for in-browser notifications.</li>
                   <li>When the countdown reaches 0:00, the panel shows the changes from the GitHub product history file, <strong>No changes</strong>, or <strong>Check failed</strong>.</li>
+                  <li>When you come back to a page after 15 minutes or more, the panel shows the changes since your last visit, <strong>No changes since your last visit</strong>, or <strong>Check failed</strong>.</li>
                   <li>In-browser notifications show every product change, including removed products. Flower Filters and Specific Products do not affect them, and every change is listed in full.</li>
                   <li>Notifications stay until you close them with X. When a new one arrives, older product updates fold into a short header. Click the header to open it again.</li>
                 </ul>
@@ -605,7 +606,7 @@
               <summary>Data and privacy</summary>
               <div class="help-body">
                 <ul>
-                  <li>This tracker has no account and no server of its own. Settings, filters, cart items and cached products stay in this browser. The product history comes from GitHub.</li>
+                  <li>This tracker has no account and no server of its own. Settings, filters, cart items, the last visit time, and cached products stay in this browser. The product history comes from GitHub.</li>
                   <li>App and email alerts go from this page to the Ntfy server. Your email address is sent only with that request.</li>
                   <li>Checkout finishes on litfarms.com. This is an independent, unofficial tracker and is not affiliated with LitFarms.</li>
                 </ul>
@@ -613,7 +614,7 @@
             </details>
           </div>
 
-          <p class="help-version">LitFarms Tracker &middot; Version 3.12.0 &middot; Unofficial product tracker</p>
+          <p class="help-version">LitFarms Tracker &middot; Version 3.12.1 &middot; Unofficial product tracker</p>
         </div>
       </div>
 
@@ -699,7 +700,7 @@
   <div id="browser-notification" class="browser-notification" role="status" aria-live="polite" aria-label="Product notifications" hidden></div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="coa.js?v=3.12.0"></script>
-  <script src="app.js?v=3.12.0"></script>
+  <script src="coa.js?v=3.12.1"></script>
+  <script src="app.js?v=3.12.1"></script>
 </body>
 </html>

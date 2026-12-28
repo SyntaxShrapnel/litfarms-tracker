@@ -23,6 +23,7 @@
   const COLLAPSED_TIERS_KEY = 'litFarmsCollapsedTiersV1';
   const MERCH_FILTER_KEY = 'litFarmsMerchFiltersV1';
   const PRODUCT_CHANGE_SEEN_KEY = 'litFarmsProductChangeSeenV1';
+  const LAST_VISIT_KEY = 'litFarmsLastVisitV1';
   const FILTER_DEFAULTS_VERSION = 3;
   const PAGE_TRANSITION_KEY = 'litFarmsPageTransition';
   // Colors presets, Theme styles, and Filter Bar Location options live in
@@ -6371,6 +6372,8 @@
   function scheduleNextCheck() {
     nextCheckAt = nextRefreshSlot(Date.now());
     scheduledMinutesKey = getRefreshMinutes().join(',');
+    // An open page counts as visited, so a reload after a check is not a return visit.
+    writeLastVisit(currentDataKind());
     updateCountdownDisplay();
   }
 
@@ -6459,15 +6462,80 @@
     }
   }
 
+  // A visit counts as "after a while" when at least one shared refresh interval
+  // (15 minutes) has passed since the last visit to the same page.
+  const RETURN_VISIT_GAP_MS = 15 * 60 * 1000;
+
+  function readLastVisits() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(LAST_VISIT_KEY) || '{}');
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+      const visits = {};
+      ['flower', 'merch'].forEach(name => {
+        const time = Number(raw[name]);
+        if (Number.isFinite(time) && time > 0) visits[name] = time;
+      });
+      return visits;
+    } catch (error) {
+      return {};
+    }
+  }
+
+  function readLastVisit(kind) {
+    const visits = readLastVisits();
+    return Object.prototype.hasOwnProperty.call(visits, kind) ? visits[kind] : 0;
+  }
+
+  function writeLastVisit(kind, time = Date.now()) {
+    try {
+      const visits = readLastVisits();
+      visits[kind] = time;
+      localStorage.setItem(LAST_VISIT_KEY, JSON.stringify(visits));
+    } catch (error) {
+      /* ignore storage errors */
+    }
+  }
+
+  function readCacheTime(kind) {
+    try {
+      const time = Number(localStorage.getItem(CACHE_KEYS[kind].time));
+      return Number.isFinite(time) && time > 0 ? time : 0;
+    } catch (error) {
+      return 0;
+    }
+  }
+
+  // Saves the new visit at once, so a reload a moment later is not a return visit.
+  // Returns the last visit time and whether it was 15 minutes ago or more. Browsers
+  // from before the last-visit key use the saved product time as a close estimate;
+  // a brand-new browser has neither time, so its first visit stays quiet.
+  function beginVisit(kind) {
+    const previous = readLastVisit(kind) || readCacheTime(kind);
+    const now = Date.now();
+    writeLastVisit(kind, now);
+    return { previous, fromVisit: !!(previous && now - previous >= RETURN_VISIT_GAP_MS) };
+  }
+
   // Reads the change updates that this browser has not seen yet. The first read on a
-  // browser saves the current file as the starting point, so old changes stay quiet.
-  function collectHistoryChanges(kind) {
+  // browser saves the current file as the starting point, so old changes stay quiet,
+  // unless options.sinceMs gives a known last visit time.
+  function collectHistoryChanges(kind, options = {}) {
     const result = { changes: emptyHistoryChanges(), hasUpdates: false };
     const data = productHistoryStore.data;
     if (!data) return result;
     const latestId = data.changeId || 0;
     const seen = readSeenChangeIds();
     if (!Number.isInteger(seen[kind])) {
+      // First read on this browser. With a known last visit (a browser from before the
+      // seen key), show the updates recorded after that visit. A brand-new browser
+      // saves the current file as the starting point, so old changes stay quiet.
+      const updates = options.sinceMs
+        ? (data.updates || []).filter(update => update.kind === kind && update.atMs > options.sinceMs)
+        : [];
+      result.hasUpdates = updates.length > 0;
+      if (updates.length) {
+        result.changes = kind === 'merch' ? buildMerchChangesFromUpdates(updates) : buildFlowerChangesFromUpdates(updates);
+      }
       seen[kind] = latestId;
       writeSeenChangeIds(seen);
       return result;
@@ -6499,6 +6567,19 @@
     if (hasBrowser) showChangesBrowserNotification(kind, browserChanges, options);
     if (kind === 'flower' && historyResult.hasUpdates) await handleChanges(changes);
     return hasBrowser;
+  }
+
+  // Shows the unseen history changes on page load. A return visit always gets an answer:
+  // the changes since the last visit, a "No changes since your last visit" notice, or
+  // "Check failed" when the product history file cannot be loaded.
+  async function showVisitHistoryNotice(kind, fromVisit, sinceMs = 0) {
+    if (productHistoryStore.failed || productHistoryStore.status === 'empty') {
+      if (fromVisit) showCheckFailedBrowserNotification(kind);
+      return false;
+    }
+    const hasChanges = await showHistoryUpdateChanges(kind, collectHistoryChanges(kind, { sinceMs }), { fromVisit });
+    if (!hasChanges && fromVisit) showNoChangesBrowserNotification(kind, { fromVisit: true });
+    return hasChanges;
   }
 
   // Builds a processed flower variant from a history line (tier|weight) and a price.
@@ -7656,14 +7737,17 @@
     });
   }
 
-  function showNoChangesBrowserNotification(kind) {
+  function showNoChangesBrowserNotification(kind, options = {}) {
+    const fromVisit = !!options.fromVisit;
     const label = dataKindLabel(kind);
     showBrowserNotification({
-      title: 'No changes',
+      title: fromVisit ? 'No changes since your last visit' : 'No changes',
       subtitle: `${label} · checked at ${formatBrowserNotificationTime()}`,
       tone: 'none',
       icon: 'check',
-      bodyHtml: '<p class="bn-empty-text">Nothing new was added, changed, or removed since the last check.</p>'
+      bodyHtml: fromVisit
+        ? '<p class="bn-empty-text">Nothing was added, changed, or removed while you were away.</p>'
+        : '<p class="bn-empty-text">Nothing new was added, changed, or removed since the last check.</p>'
     });
   }
 
@@ -7838,7 +7922,9 @@
 
   // Refreshes the saved products of the open page and shows the change updates that this
   // browser has not seen yet from the product history file.
-  async function refreshInBackground() {
+  async function refreshInBackground(visit = null) {
+    const fromVisit = !!(visit && visit.fromVisit);
+    const sinceMs = (visit && visit.previous) || 0;
     const kind = currentDataKind();
     if (isCheckingProducts) return;
     isCheckingProducts = true;
@@ -7865,9 +7951,7 @@
           : 'Unable to refresh merchandise. Showing saved products.', 'warning', true);
       }
       await loadProductHistory(true);
-      if (!productHistoryStore.failed) {
-        await showHistoryUpdateChanges(kind, collectHistoryChanges(kind), { fromVisit: true });
-      }
+      await showVisitHistoryNotice(kind, fromVisit, sinceMs);
     } catch (error) {
       console.warn('Background update check failed:', error);
     } finally {
@@ -7877,10 +7961,28 @@
     }
   }
 
+  // Loads the product history for a page load with fresh saved products and shows the
+  // unseen changes from the GitHub file. The check guard stops a slot tick from running
+  // a second check while this load is in flight.
+  function loadHistoryForVisit(kind, visit) {
+    if (isCheckingProducts) return;
+    isCheckingProducts = true;
+    loadProductHistory().then(() => {
+      syncScheduleFromHistory();
+      return showVisitHistoryNotice(kind, visit.fromVisit, visit.previous);
+    }).catch(error => {
+      console.warn('Product change notice failed:', error);
+    }).finally(() => {
+      isCheckingProducts = false;
+      scheduleNextCheck();
+    });
+  }
+
   async function initFlowerPage() {
     bindFlowerFilterControls();
     loadFlowerFilterState();
     loadCollapsedTiers();
+    const visit = beginVisit('flower');
 
     const cached = readCache('flower');
     if (cached) {
@@ -7889,14 +7991,18 @@
       renderFlower();
       virtualCart.enrichFromProducts(state.products);
       initUpdateChecker();
-      loadProductHistory().then(() => syncScheduleFromHistory());
-      if (isCacheStaleAtSharedTime(cached.time)) refreshInBackground();
-      else runPriceTargetCheck();
+      if (isCacheStaleAtSharedTime(cached.time)) {
+        refreshInBackground(visit);
+      } else {
+        runPriceTargetCheck();
+        loadHistoryForVisit('flower', visit);
+      }
       return;
     }
 
     setLoading(true);
     isCheckingProducts = true;
+    let loadFailed = false;
     try {
       const freshProducts = await fetchFreshProducts('flower');
       state.products = freshProducts;
@@ -7906,25 +8012,27 @@
       initUpdateChecker();
       await loadProductHistory();
       syncScheduleFromHistory();
-      const historyResult = collectHistoryChanges('flower');
-      await showHistoryUpdateChanges('flower', historyResult);
+      await showVisitHistoryNotice('flower', visit.fromVisit, visit.previous);
       runPriceTargetCheck();
     } catch (error) {
+      loadFailed = true;
       console.error('Initial flower load failed:', error);
       setLoading(false);
       renderLoadError(error);
       // Keep the countdown running so the page recovers on its own.
       initUpdateChecker();
-      loadProductHistory();
     } finally {
       isCheckingProducts = false;
       scheduleNextCheck();
     }
+    // The product history file can still load when LitFarms fails, so show the visit notice.
+    if (loadFailed) loadHistoryForVisit('flower', visit);
   }
 
   async function initMerchPage() {
     bindMerchControls();
     loadMerchFilterState();
+    const visit = beginVisit('merch');
 
     const cached = readCache('merch');
     if (cached) {
@@ -7932,13 +8040,17 @@
       setLoading(false);
       renderMerch();
       initUpdateChecker();
-      loadProductHistory().then(() => syncScheduleFromHistory());
-      if (isCacheStaleAtSharedTime(cached.time)) refreshInBackground();
+      if (isCacheStaleAtSharedTime(cached.time)) {
+        refreshInBackground(visit);
+      } else {
+        loadHistoryForVisit('merch', visit);
+      }
       return;
     }
 
     setLoading(true);
     isCheckingProducts = true;
+    let loadFailed = false;
     try {
       const freshProducts = await fetchFreshProducts('merch');
       merchState.products = freshProducts;
@@ -7947,19 +8059,20 @@
       initUpdateChecker();
       await loadProductHistory();
       syncScheduleFromHistory();
-      const historyResult = collectHistoryChanges('merch');
-      await showHistoryUpdateChanges('merch', historyResult);
+      await showVisitHistoryNotice('merch', visit.fromVisit, visit.previous);
     } catch (error) {
+      loadFailed = true;
       console.error('Initial merchandise load failed:', error);
       setLoading(false);
       renderLoadError(error);
       // Keep the countdown running so the page recovers on its own.
       initUpdateChecker();
-      loadProductHistory();
     } finally {
       isCheckingProducts = false;
       scheduleNextCheck();
     }
+    // The product history file can still load when LitFarms fails, so show the visit notice.
+    if (loadFailed) loadHistoryForVisit('merch', visit);
   }
 
   function clearPageTransitionClasses() {
@@ -8060,7 +8173,10 @@
         if (modal && modal.classList.contains('open')) populateSettingsForm();
       }
     });
+    // Save when the page is left or hidden so the next visit can tell how long it was away.
+    window.addEventListener('pagehide', () => writeLastVisit(currentDataKind()));
     document.addEventListener('visibilitychange', () => {
+      writeLastVisit(currentDataKind());
       if (!document.hidden) tickCountdown();
     });
   }
