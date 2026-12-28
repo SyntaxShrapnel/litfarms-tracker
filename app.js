@@ -8173,10 +8173,10 @@
         if (modal && modal.classList.contains('open')) populateSettingsForm();
       }
     });
-    // Save when the page is left or hidden so the next visit can tell how long it was away.
-    window.addEventListener('pagehide', () => writeLastVisit(currentDataKind()));
+    // A hidden page does not write the last visit time: browsers hide the old page
+    // during a reload, so a write there would make a reload after time away look
+    // like a new visit. The visit time comes from page loads and finished checks.
     document.addEventListener('visibilitychange', () => {
-      writeLastVisit(currentDataKind());
       if (!document.hidden) tickCountdown();
     });
   }
