@@ -75,7 +75,7 @@ const MAX_LABEL_LENGTH = 200;
 
 // The workflow checks LitFarms at :07, :22, :37, :52 UTC. The site refreshes 2 minutes
 // later (:09, :24, :39, :54 UTC) so the new file is already on GitHub. Keep this list
-// in step with the cron line in .github/workflows/price-history.yml.
+// in step with CHECK_MINUTES and the backup cron line in .github/workflows/price-history.yml.
 const REFRESH_MINUTES = [9, 24, 39, 54];
 
 const PAGE_LIMIT = 250;
