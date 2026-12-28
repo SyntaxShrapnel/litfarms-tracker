@@ -6462,7 +6462,7 @@
   // Reads the change updates that this browser has not seen yet. The first read on a
   // browser saves the current file as the starting point, so old changes stay quiet.
   function collectHistoryChanges(kind) {
-    const result = { changes: emptyHistoryChanges(), hasUpdates: false, baseline: false };
+    const result = { changes: emptyHistoryChanges(), hasUpdates: false };
     const data = productHistoryStore.data;
     if (!data) return result;
     const latestId = data.changeId || 0;
@@ -6470,11 +6470,16 @@
     if (!Number.isInteger(seen[kind])) {
       seen[kind] = latestId;
       writeSeenChangeIds(seen);
-      result.baseline = true;
       return result;
     }
     const previousId = seen[kind];
-    if (latestId <= previousId) return result;
+    // A file that starts again from a lower change id becomes the new starting point.
+    if (latestId < previousId) {
+      seen[kind] = latestId;
+      writeSeenChangeIds(seen);
+      return result;
+    }
+    if (latestId === previousId) return result;
     const updates = (data.updates || []).filter(update => update.kind === kind && update.id > previousId);
     result.hasUpdates = updates.length > 0;
     if (updates.length) {
@@ -6483,6 +6488,17 @@
     seen[kind] = latestId;
     writeSeenChangeIds(seen);
     return result;
+  }
+
+  // Shows the unseen history changes in the panel and sends Ntfy alerts for flower.
+  // Returns true when the panel got a change notice.
+  async function showHistoryUpdateChanges(kind, historyResult, options = {}) {
+    const changes = historyResult.changes;
+    const browserChanges = collectBrowserChanges(changes);
+    const hasBrowser = hasBrowserChanges(browserChanges);
+    if (hasBrowser) showChangesBrowserNotification(kind, browserChanges, options);
+    if (kind === 'flower' && historyResult.hasUpdates) await handleChanges(changes);
+    return hasBrowser;
   }
 
   // Builds a processed flower variant from a history line (tier|weight) and a price.
@@ -6717,20 +6733,6 @@
       if (variants.length) changes.stockChanged.push(historyFlowerChangedProduct(state.handle, state.title, variants));
     });
     return changes;
-  }
-
-  function historyMerchVariant(entry) {
-    return {
-      id: entry.id || entry.label,
-      title: '',
-      option1: '',
-      option2: '',
-      option3: '',
-      price: (entry.priceCents / 100).toFixed(2),
-      compare_at_price: null,
-      available: !!entry.available,
-      label: entry.label
-    };
   }
 
   function historyMerchChangedProduct(handle, title, variants) {
@@ -7711,14 +7713,12 @@
         console.warn('Product change check failed:', error);
       }
 
-      if (productsOk && historyOk) {
-        const historyResult = collectHistoryChanges(kind);
-        const changes = historyResult.changes;
-        const browserChanges = collectBrowserChanges(changes);
-        if (hasBrowserChanges(browserChanges)) showChangesBrowserNotification(kind, browserChanges);
-        else showNoChangesBrowserNotification(kind);
-        if (kind === 'flower' && historyResult.hasUpdates) {
-          await handleChanges(changes);
+      if (historyOk) {
+        // History updates come from GitHub, so they still show when the LitFarms fetch fails.
+        const hasChanges = await showHistoryUpdateChanges(kind, collectHistoryChanges(kind));
+        if (!hasChanges) {
+          if (productsOk) showNoChangesBrowserNotification(kind);
+          else showCheckFailedBrowserNotification(kind);
         }
       } else {
         showCheckFailedBrowserNotification(kind);
@@ -7866,16 +7866,14 @@
       }
       await loadProductHistory(true);
       if (!productHistoryStore.failed) {
-        const historyResult = collectHistoryChanges(kind);
-        const changes = historyResult.changes;
-        const browserChanges = collectBrowserChanges(changes);
-        if (hasBrowserChanges(browserChanges)) showChangesBrowserNotification(kind, browserChanges, { fromVisit: true });
-        if (kind === 'flower' && historyResult.hasUpdates) await handleChanges(changes);
+        await showHistoryUpdateChanges(kind, collectHistoryChanges(kind), { fromVisit: true });
       }
     } catch (error) {
       console.warn('Background update check failed:', error);
     } finally {
       isCheckingProducts = false;
+      // A refresh that crosses a slot boundary already has the new data.
+      scheduleNextCheck();
     }
   }
 
@@ -7898,6 +7896,7 @@
     }
 
     setLoading(true);
+    isCheckingProducts = true;
     try {
       const freshProducts = await fetchFreshProducts('flower');
       state.products = freshProducts;
@@ -7907,7 +7906,8 @@
       initUpdateChecker();
       await loadProductHistory();
       syncScheduleFromHistory();
-      collectHistoryChanges('flower');
+      const historyResult = collectHistoryChanges('flower');
+      await showHistoryUpdateChanges('flower', historyResult);
       runPriceTargetCheck();
     } catch (error) {
       console.error('Initial flower load failed:', error);
@@ -7916,6 +7916,9 @@
       // Keep the countdown running so the page recovers on its own.
       initUpdateChecker();
       loadProductHistory();
+    } finally {
+      isCheckingProducts = false;
+      scheduleNextCheck();
     }
   }
 
@@ -7935,6 +7938,7 @@
     }
 
     setLoading(true);
+    isCheckingProducts = true;
     try {
       const freshProducts = await fetchFreshProducts('merch');
       merchState.products = freshProducts;
@@ -7943,7 +7947,8 @@
       initUpdateChecker();
       await loadProductHistory();
       syncScheduleFromHistory();
-      collectHistoryChanges('merch');
+      const historyResult = collectHistoryChanges('merch');
+      await showHistoryUpdateChanges('merch', historyResult);
     } catch (error) {
       console.error('Initial merchandise load failed:', error);
       setLoading(false);
@@ -7951,6 +7956,9 @@
       // Keep the countdown running so the page recovers on its own.
       initUpdateChecker();
       loadProductHistory();
+    } finally {
+      isCheckingProducts = false;
+      scheduleNextCheck();
     }
   }
 
