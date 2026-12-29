@@ -7052,14 +7052,26 @@
 
   // In-browser changes. Clean read mode overrides the in-browser event switches and shows
   // every added, changed, and removed product. Flower Filters never apply here.
+  // Clean read mode drops new sizes and options that are already out of stock: they did
+  // not just sell out, so they are noise. A size or option that just sold out keeps its
+  // Sold out line under Changed.
   function collectBrowserChanges(changes) {
     const cleanRead = currentSettings.browserCleanRead !== false;
     const allowNew = cleanRead || currentSettings.browserNotifyNew !== false;
     const allowStock = cleanRead || currentSettings.browserNotifyStock !== false;
     const allowRemoved = cleanRead || currentSettings.browserNotifyRemoved !== false;
+    const rawStock = allowStock ? (changes.stockChanged || []) : [];
+    const stockChanged = cleanRead
+      ? rawStock
+          .map(product => ({
+            ...product,
+            changedVariants: (product.changedVariants || []).filter(variant => !(variant.isNewVariant && !variant.available))
+          }))
+          .filter(product => product.changedVariants.length)
+      : rawStock;
     return {
       new: allowNew ? (changes.new || []) : [],
-      stockChanged: allowStock ? (changes.stockChanged || []) : [],
+      stockChanged,
       removed: allowRemoved ? (changes.removed || []) : []
     };
   }
@@ -7263,7 +7275,10 @@
     return `<li class="bn-change-row"><span class="bn-change-tag ${tone}">${escapeHtml(tag)}</span><span class="bn-change-text">${textHtml}</span></li>`;
   }
 
-  /* Clean read mode: plain groups for what was added, changed, and removed. */
+  /* Clean read mode: plain groups for what was added, changed, and removed.
+     Added flower products list only the sizes that are in stock. An out-of-stock
+     size is not news for a product that was not there at the last check; a size
+     that just went out of stock shows under Changed. */
   function browserCleanAddedHtml(products, kind) {
     const items = products.map(product => {
       const name = escapeHtml(cleanProductTitle(product) || product.title || 'Untitled product');
@@ -7271,12 +7286,14 @@
         const summary = merchNewProductSummary(product);
         return `<li class="bn-product"><p class="bn-product-name">${name}</p>${summary ? `<p class="bn-summary">${escapeHtml(summary)}</p>` : ''}</li>`;
       }
-      const variants = Array.from(firstVariantBySlot(product).values());
+      const variants = Array.from(firstVariantBySlot(product).values()).filter(variant => variant.available);
       const rows = variants.map(variant => browserRowHtml(
         browserVariantLabel('flower', variant),
-        `${formatPrice(variant.priceNumber)} ${browserBadgeHtml(variant.available)}`
+        `${formatPrice(variant.priceNumber)} ${browserBadgeHtml(true)}`
       ));
-      return `<li class="bn-product"><p class="bn-product-name">${name}</p>${rows.length ? browserListHtml(rows) : ''}</li>`;
+      return `<li class="bn-product"><p class="bn-product-name">${name}</p>${rows.length
+        ? browserListHtml(rows)
+        : '<p class="bn-clean-note">All sizes are out of stock.</p>'}</li>`;
     });
     return `<section class="bn-section">${browserSectionTitleHtml('Added', products.length)}<ul class="bn-products">${items.join('')}</ul></section>`;
   }
