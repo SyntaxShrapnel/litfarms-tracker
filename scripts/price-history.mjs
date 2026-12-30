@@ -3,11 +3,12 @@
    LitFarms Tracker — product history recorder
 
    Runs from the GitHub Actions workflow in .github/workflows/price-history.yml
-   every 15 minutes (:07, :22, :37, :52 UTC). It fetches the public LitFarms
-   flower and merchandise lists, updates the flower price and stock history,
-   records product changes for the site's notifications, and writes
-   product-history.json. The workflow commits that file to the
-   lit-tracker-history branch. That branch holds only that file.
+   once an hour (:07 UTC, with retry slots at :17 and :27 UTC when the hour has
+   no successful check yet). It fetches the public LitFarms flower and
+   merchandise lists, updates the flower price and stock history, records
+   product changes for the site's notifications, and writes product-history.json.
+   The workflow commits that file to the lit-tracker-history branch. That branch
+   holds only that file.
 
    File format (v2):
    {
@@ -15,7 +16,7 @@
      "start": "2026-12-27T07:00:00.000Z",   // time of hour 0
      "updated": "2026-12-28T00:24:31.000Z", // last time the file changed
      "changeId": 2,                         // id of the newest change update
-     "refreshMinutes": [9, 24, 39, 54],     // UTC minutes when the site refreshes
+     "refreshMinutes": [39],               // UTC minutes when the site refreshes
      "products": {
        "<handle>": {
          "<Tier>|<weight>": {
@@ -73,10 +74,11 @@ const MAX_UPDATE_VARIANTS = 200;
 const MAX_TITLE_LENGTH = 300;
 const MAX_LABEL_LENGTH = 200;
 
-// The workflow checks LitFarms at :07, :22, :37, :52 UTC. The site refreshes 2 minutes
-// later (:09, :24, :39, :54 UTC) so the new file is already on GitHub. Keep this list
-// in step with CHECK_MINUTES and the backup cron line in .github/workflows/price-history.yml.
-const REFRESH_MINUTES = [9, 24, 39, 54];
+// The workflow checks LitFarms once an hour at :07 UTC, with retry slots at :17 and
+// :27 UTC when the hour has no successful check yet. The site refreshes at :39 UTC,
+// after the check and its retry slots have had time to finish. Keep this list in step
+// with the cron line in .github/workflows/price-history.yml.
+const REFRESH_MINUTES = [39];
 
 const PAGE_LIMIT = 250;
 const MAX_PAGES = 10;
@@ -1016,9 +1018,12 @@ function updateHistory(history, flowerCurrent, merchCurrent, nowMs, options = {}
   if (keptUpdates.length !== updates.length) changed = true;
   history.updates = keptUpdates;
   history.changeId = changeId;
-  history.refreshMinutes = Array.isArray(history.refreshMinutes) && history.refreshMinutes.length
-    ? history.refreshMinutes
-    : REFRESH_MINUTES.slice();
+  // The site refresh times move with the check schedule. Mark the file changed
+  // when the list is new, so a history file from an older schedule is saved once
+  // with the current times.
+  const refreshMinutes = REFRESH_MINUTES.slice();
+  if (JSON.stringify(history.refreshMinutes) !== JSON.stringify(refreshMinutes)) changed = true;
+  history.refreshMinutes = refreshMinutes;
   history.v = 2;
 
   return { hour, changed, behind: false, stats };

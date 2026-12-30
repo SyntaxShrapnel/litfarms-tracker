@@ -1,30 +1,30 @@
 name: Product history
 
-# Checks LitFarms every 15 minutes at :07, :22, :37, :52 UTC and saves flower
-# price and stock history plus product changes to the lit-tracker-history branch
-# as product-history.json. The branch holds only product-history.json. The site
-# reads that file for the Price History and Stock History tabs, the synced
-# refresh timer, and the product change notifications. This job only reads the
-# public LitFarms product lists. It has no browser data, no price targets, and
-# no Ntfy settings.
+# Checks LitFarms once an hour and saves flower price and stock history plus
+# product changes to the lit-tracker-history branch as product-history.json. The
+# branch holds only product-history.json. The site reads that file for the Price
+# History and Stock History tabs, the synced refresh timer, and the product
+# change notifications. This job only reads the public LitFarms product lists.
+# It has no browser data, no price targets, and no Ntfy settings.
 #
-# The 15-minute check uses GitHub only. GitHub's schedule trigger is best-effort
-# and often drops short intervals, so one run stays active for about five hours
-# and checks at each 15-minute mark itself. Right away, the job starts the next
-# run with the workflow dispatch REST API and its own GITHUB_TOKEN
-# (actions: write). The concurrency group holds that run pending for the whole
-# job; if this job is canceled or fails, the pending run starts at once. Near the
-# end, the job asks for a fresh pending run on the latest main, then exits. The
-# schedule trigger, manual runs, and pushes that change this workflow or the
-# script start the chain again if it ever stops. A single cancel does not stop
-# the chain because the pending run takes over; to stop it, cancel the pending
-# run too. Disabling the workflow stops new triggers.
+# The workflow uses the GitHub schedule trigger only, so no runner is held
+# between checks. Each run does one check at most and exits. GitHub's schedule
+# trigger is best-effort and can start a run late or skip it, so there are three
+# slots each hour: :07, :17, and :27 UTC. A scheduled run first asks GitHub
+# whether a run of this workflow already succeeded in the current UTC hour. If
+# one did, the run exits at once and does not contact LitFarms. If none did yet,
+# the run does the check, so later slots act as retries only when needed. The
+# pages refresh once an hour at :39 UTC, after the check and its retry slots, so
+# keep REFRESH_MINUTES in scripts/price-history.mjs in step with these times.
+#
+# A manual run (Run workflow) and a push that changes this workflow or the
+# script always do a check. The concurrency group cancels an older run when a
+# new trigger arrives, so a stuck check cannot block the next slot. A canceled
+# check leaves no partial history file: the script saves with one atomic push.
 
 on:
   schedule:
-    # Backup only: the job keeps the chain running (see above). Keep this line in
-    # step with CHECK_MINUTES below.
-    - cron: '7,22,37,52 * * * *'
+    - cron: '7,17,27 * * * *'
   workflow_dispatch:
   push:
     branches:
@@ -35,45 +35,77 @@ on:
 
 permissions:
   contents: write
-  actions: write
+  actions: read
 
 concurrency:
   group: product-history
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 jobs:
   record:
     runs-on: ubuntu-latest
-    # A job can run for 6 hours at most. The loop stops starting new checks after
-    # CHAIN_MINUTES and starts the next run, so this leaves a wide margin.
-    timeout-minutes: 350
+    timeout-minutes: 10
     env:
       HISTORY_BRANCH: lit-tracker-history
       WORKFLOW_FILE: price-history.yml
-      DEFAULT_BRANCH: main
-      # UTC minutes when each check runs. The pages refresh 2 minutes later (:09,
-      # :24, :39, :54) so the new file is on GitHub first. Keep this list in step
-      # with REFRESH_MINUTES in scripts/price-history.mjs.
-      CHECK_MINUTES: '7,22,37,52'
-      # Check every 15 minutes for this many minutes, then start the next run.
-      CHAIN_MINUTES: '300'
     steps:
+      - name: Check for a successful check this hour
+        id: hour
+        if: github.event_name == 'schedule'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          hour=$(date -u +%Y-%m-%dT%H)
+          url="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/$WORKFLOW_FILE/runs?status=success&per_page=30"
+          if ! body=$(curl -sS --fail --max-time 20 \
+            -H 'Accept: application/vnd.github+json' \
+            -H "Authorization: Bearer $GITHUB_TOKEN" \
+            -H 'X-GitHub-Api-Version: 2022-11-28' \
+            "$url"); then
+            echo "::warning::Could not list recent runs. The check will run now."
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          found=$(printf '%s' "$body" | python3 -c '
+          import json, sys
+          try:
+              data = json.load(sys.stdin)
+          except Exception:
+              sys.exit(1)
+          runs = data.get("workflow_runs", []) if isinstance(data, dict) else []
+          hour = sys.argv[1]
+          for run in runs:
+              if not isinstance(run, dict) or run.get("conclusion") != "success":
+                  continue
+              if str(run.get("run_started_at") or run.get("created_at") or "").startswith(hour):
+                  print("yes")
+                  break
+          ' "$hour" 2>/dev/null) || found=""
+          if [ "$found" = "yes" ]; then
+            echo "A Product history run already succeeded in the $hour UTC hour. Nothing to do."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "No successful Product history run yet in the $hour UTC hour. Running the check now."
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Check out the tracker
+        if: steps.hour.outputs.skip != 'true'
         uses: actions/checkout@v4
         with:
           fetch-depth: 1
           persist-credentials: true
 
-      - name: Check LitFarms every 15 minutes
+      - name: Check LitFarms and save the history file
+        if: steps.hour.outputs.skip != 'true'
         env:
-          GITHUB_TOKEN: ${{ github.token }}
           GIT_AUTHOR_NAME: github-actions[bot]
           GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
           GIT_COMMITTER_NAME: github-actions[bot]
           GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
         run: |
           set -uo pipefail
-          IFS=',' read -r -a check_minutes <<< "$CHECK_MINUTES"
 
           save_history() {
             local file="$1" blob tree parent commit
@@ -123,24 +155,24 @@ jobs:
             git ls-remote --exit-code --heads origin "refs/heads/$HISTORY_BRANCH" >/dev/null 2>&1 || probe_rc=$?
             if [ "$probe_rc" -eq 0 ]; then
               if ! git fetch --depth=1 origin "+refs/heads/$HISTORY_BRANCH:refs/remotes/origin/$HISTORY_BRANCH"; then
-                echo "::warning::Could not fetch the history branch. The next 15-minute check will try again."
+                echo "::warning::Could not fetch the history branch. The next scheduled check will try again."
                 return 1
               fi
               # product-history.json is the current name. price-history.json is read once
               # on migration; the save step writes only product-history.json.
               if git cat-file -e "refs/remotes/origin/$HISTORY_BRANCH:product-history.json" 2>/dev/null; then
                 if ! git show "refs/remotes/origin/$HISTORY_BRANCH:product-history.json" > "$before"; then
-                  echo "::warning::Could not read the history file. The next 15-minute check will try again."
+                  echo "::warning::Could not read the history file. The next scheduled check will try again."
                   return 1
                 fi
               elif git cat-file -e "refs/remotes/origin/$HISTORY_BRANCH:price-history.json" 2>/dev/null; then
                 if ! git show "refs/remotes/origin/$HISTORY_BRANCH:price-history.json" > "$before"; then
-                  echo "::warning::Could not read the history file. The next 15-minute check will try again."
+                  echo "::warning::Could not read the history file. The next scheduled check will try again."
                   return 1
                 fi
               fi
             elif [ "$probe_rc" -ne 2 ]; then
-              echo "::warning::Could not reach the history branch. The next 15-minute check will try again."
+              echo "::warning::Could not reach the history branch. The next scheduled check will try again."
               return 1
             fi
 
@@ -149,7 +181,7 @@ jobs:
               args+=(--history "$before")
             fi
             if ! node scripts/price-history.mjs "${args[@]}"; then
-              echo "::warning::The LitFarms check failed. The next 15-minute check will try again."
+              echo "::warning::The LitFarms check failed. The next scheduled check will try again."
               return 1
             fi
 
@@ -158,84 +190,10 @@ jobs:
             fi
 
             if ! save_history "$after"; then
-              echo "::warning::Could not save the history file. The next 15-minute check will try again."
+              echo "::warning::Could not save the history file. The next scheduled check will try again."
               return 1
             fi
             return 0
           }
 
-          # Seconds from now to the next UTC minute in CHECK_MINUTES.
-          seconds_to_next_check() {
-            local now minute second mark delta best=3600
-            now=$(date -u +%s)
-            minute=$(( (now / 60) % 60 ))
-            second=$(( now % 60 ))
-            for mark in "${check_minutes[@]}"; do
-              delta=$(( (mark - minute) * 60 - second ))
-              if [ "$delta" -lt 0 ]; then
-                delta=$(( delta + 3600 ))
-              fi
-              if [ "$delta" -lt "$best" ]; then
-                best=$delta
-              fi
-            done
-            echo "$best"
-          }
-
-          # Starts the next run of this workflow. The concurrency group holds that
-          # run pending until this job ends.
-          start_next_run() {
-            local attempt code
-            for attempt in 1 2 3; do
-              code=$(curl -sS --max-time 30 -o "$RUNNER_TEMP/dispatch-response.json" -w '%{http_code}' \
-                -X POST \
-                -H 'Accept: application/vnd.github+json' \
-                -H "Authorization: Bearer $GITHUB_TOKEN" \
-                -H 'X-GitHub-Api-Version: 2022-11-28' \
-                "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/$WORKFLOW_FILE/dispatches" \
-                -d "{\"ref\":\"$DEFAULT_BRANCH\"}") || code=000
-              if [ "$code" = "204" ] || [ "$code" = "200" ]; then
-                echo "Next run requested (HTTP $code). It waits until this job ends."
-                return 0
-              fi
-              echo "::warning::Could not start the next run (HTTP $code, attempt $attempt)."
-              if [ -s "$RUNNER_TEMP/dispatch-response.json" ]; then
-                head -c 400 "$RUNNER_TEMP/dispatch-response.json" || true
-                echo
-              fi
-              if [ "$attempt" -lt 3 ]; then
-                sleep 10
-              fi
-            done
-            return 1
-          }
-
-          deadline=$(( $(date -u +%s) + CHAIN_MINUTES * 60 ))
-          standby=0
-          echo "Checking LitFarms at UTC minutes $CHECK_MINUTES. This run will start the next run after ${CHAIN_MINUTES} minutes."
-          while true; do
-            # Keep one next run pending for the whole job. If this job is canceled
-            # or fails, that run starts at once and continues the chain.
-            if [ "$standby" = "0" ]; then
-              if start_next_run; then
-                standby=1
-              fi
-            fi
-            run_check || true
-            if [ "$(date -u +%s)" -ge "$deadline" ]; then
-              # Replace the pending run with a fresh one from the latest main, then
-              # exit. If that fails, the run already waiting takes over.
-              if start_next_run; then
-                echo "This job is done. The next run starts when it ends."
-                exit 0
-              fi
-              if [ "$standby" = "1" ]; then
-                echo "::warning::Could not refresh the pending run. The run already waiting will start when this job ends."
-                exit 0
-              fi
-              echo "::warning::No next run is ready yet. It will be tried again at the next check."
-            fi
-            wait_seconds=$(seconds_to_next_check)
-            echo "Next check in $wait_seconds seconds."
-            sleep "$wait_seconds"
-          done
+          run_check

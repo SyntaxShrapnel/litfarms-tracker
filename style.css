@@ -518,7 +518,7 @@ a {
   /* Overhang one full tile plus 20px so the drifting layer always covers the header. */
   inset: calc(var(--tile-size) * -1 - 20px);
   z-index: 0;
-  background: url("assets/litfarms-monogram-tile.png?v=3.12.2") repeat 0 0;
+  background: url("assets/litfarms-monogram-tile.png?v=3.13.0") repeat 0 0;
   background-size: var(--tile-size) var(--tile-size);
   opacity: 0.6;
   pointer-events: none;
@@ -1691,7 +1691,7 @@ a {
   /* Overhang one full tile plus 20px so the drifting layer always covers the header. */
   inset: calc(var(--tile-size) * -1 - 20px);
   z-index: 0;
-  background: url("assets/litfarms-monogram-tile.png?v=3.12.2") repeat 0 0;
+  background: url("assets/litfarms-monogram-tile.png?v=3.13.0") repeat 0 0;
   background-size: var(--tile-size) var(--tile-size);
   /* Darker than the 0.6 top bar and footer tiles, so those stand out more. */
   opacity: 0.44;
@@ -1710,9 +1710,9 @@ a {
 
 .tier-group[data-tier="Supreme"] .tier-group-header::before {
   background: var(--tier-supreme);
-  -webkit-mask: url("assets/litfarms-monogram-tile.png?v=3.12.2") repeat 0 0;
+  -webkit-mask: url("assets/litfarms-monogram-tile.png?v=3.13.0") repeat 0 0;
   -webkit-mask-size: var(--tile-size) var(--tile-size);
-  mask: url("assets/litfarms-monogram-tile.png?v=3.12.2") repeat 0 0;
+  mask: url("assets/litfarms-monogram-tile.png?v=3.13.0") repeat 0 0;
   mask-size: var(--tile-size) var(--tile-size);
   opacity: 0.75;
 }
@@ -7935,7 +7935,7 @@ html.vibe-flat .appearance-preview-col { border-radius: 0; }
   /* Overhang one full tile plus 20px so the drifting layer always covers the footer. */
   inset: calc(var(--tile-size) * -1 - 20px);
   z-index: 0;
-  background: url("assets/litfarms-monogram-tile.png?v=3.12.2") repeat 0 0;
+  background: url("assets/litfarms-monogram-tile.png?v=3.13.0") repeat 0 0;
   background-size: var(--tile-size) var(--tile-size);
   opacity: 0.6;
   pointer-events: none;
@@ -8985,7 +8985,7 @@ html.vibe-flat .tier-group-count { color: rgba(255, 255, 255, 0.88); }
 /* The group tier headers keep the tiled LIT monogram, shown in white over the tier color. */
 html.vibe-flat .tier-group-header::before,
 html.vibe-flat .tier-group[data-tier="Supreme"] .tier-group-header::before {
-  background: url("assets/litfarms-monogram-tile.png?v=3.12.2") repeat 0 0;
+  background: url("assets/litfarms-monogram-tile.png?v=3.13.0") repeat 0 0;
   -webkit-mask: none;
   mask: none;
   background-size: var(--tile-size) var(--tile-size);

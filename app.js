@@ -1808,8 +1808,8 @@
   /* ------------------------------------------------------------------------
      Product history and target price alerts (Flower page)
 
-     The GitHub job in .github/workflows/price-history.yml checks LitFarms every
-     15 minutes and writes product-history.json on the lit-tracker-history branch.
+     The GitHub job in .github/workflows/price-history.yml checks LitFarms once an
+     hour and writes product-history.json on the lit-tracker-history branch.
      That branch holds only that file. The file holds the flower price and stock
      history for the popup charts, the change updates for notifications, and the UTC
      minutes when the pages refresh. Target prices and Ntfy settings stay in this
@@ -1831,10 +1831,10 @@
   const PRODUCT_HISTORY_MAX_LABEL = 200;
   const PRICE_HISTORY_HOUR_MS = 60 * 60 * 1000;
   const PRICE_HISTORY_DAY_MS = 24 * PRICE_HISTORY_HOUR_MS;
-  // The workflow checks LitFarms at :07, :22, :37, :52 UTC. The pages refresh 2 minutes
-  // later so the new file is on GitHub first. The file sets its own list in
-  // refreshMinutes; this is the fallback when no file is there yet.
-  const DEFAULT_REFRESH_MINUTES = [9, 24, 39, 54];
+  // The workflow checks LitFarms once an hour at :07 UTC, with retry slots at :17 and
+  // :27 UTC if no check has succeeded yet, and the pages refresh at :39 UTC. The file
+  // sets its own list in refreshMinutes; this is the fallback when no file is there yet.
+  const DEFAULT_REFRESH_MINUTES = [39];
   const PRICE_HISTORY_RANGES = [
     { days: 30, label: '30D' },
     { days: 90, label: '90D' },
@@ -3320,8 +3320,8 @@
       const line = getPriceHistoryLine(history, product.handle, activeTier, activeWeight);
       if (statusEl) {
         statusEl.textContent = history.updatedMs
-          ? `15-minute check · Updated ${formatHistoryUpdated(history.updatedMs)}`
-          : '15-minute GitHub check';
+          ? `Hourly check · Updated ${formatHistoryUpdated(history.updatedMs)}`
+          : 'Hourly GitHub check';
       }
       const canonicalSize = canonicalHistorySize(activeTier, activeWeight);
       const sizeLabel = formatTargetSizeLabel(canonicalSize.tier, canonicalSize.weight);
@@ -6463,8 +6463,8 @@
   }
 
   // A visit counts as "after a while" when at least one shared refresh interval
-  // (15 minutes) has passed since the last visit to the same page.
-  const RETURN_VISIT_GAP_MS = 15 * 60 * 1000;
+  // (one hour) has passed since the last visit to the same page.
+  const RETURN_VISIT_GAP_MS = 60 * 60 * 1000;
 
   function readLastVisits() {
     try {
@@ -6506,7 +6506,7 @@
   }
 
   // Saves the new visit at once, so a reload a moment later is not a return visit.
-  // Returns the last visit time and whether it was 15 minutes ago or more. Browsers
+  // Returns the last visit time and whether it was an hour ago or more. Browsers
   // from before the last-visit key use the saved product time as a close estimate;
   // a brand-new browser has neither time, so its first visit stays quiet.
   function beginVisit(kind) {
