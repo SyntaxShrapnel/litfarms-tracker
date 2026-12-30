@@ -1831,9 +1831,10 @@
   const PRODUCT_HISTORY_MAX_LABEL = 200;
   const PRICE_HISTORY_HOUR_MS = 60 * 60 * 1000;
   const PRICE_HISTORY_DAY_MS = 24 * PRICE_HISTORY_HOUR_MS;
-  // The workflow checks LitFarms once an hour at :07 UTC, with retry slots at :17 and
-  // :27 UTC if no check has succeeded yet, and the pages refresh at :39 UTC. The file
-  // sets its own list in refreshMinutes; this is the fallback when no file is there yet.
+  // The workflow is scheduled to check LitFarms at :07 UTC each hour, with retry slots at
+  // :17 and :27 UTC if no check has succeeded yet, and the pages refresh at :39 UTC.
+  // GitHub can start scheduled runs late or skip them, so the check time is best-effort.
+  // The file sets its own list in refreshMinutes; this is the fallback when no file is there yet.
   const DEFAULT_REFRESH_MINUTES = [39];
   const PRICE_HISTORY_RANGES = [
     { days: 30, label: '30D' },
@@ -3320,8 +3321,8 @@
       const line = getPriceHistoryLine(history, product.handle, activeTier, activeWeight);
       if (statusEl) {
         statusEl.textContent = history.updatedMs
-          ? `Hourly check · Updated ${formatHistoryUpdated(history.updatedMs)}`
-          : 'Hourly GitHub check';
+          ? `GitHub check · Updated ${formatHistoryUpdated(history.updatedMs)}`
+          : 'GitHub check';
       }
       const canonicalSize = canonicalHistorySize(activeTier, activeWeight);
       const sizeLabel = formatTargetSizeLabel(canonicalSize.tier, canonicalSize.weight);
@@ -7739,14 +7740,22 @@
     saveBrowserNotifications();
   }
 
+  // The history file changes only when a check finds a difference. GitHub can delay
+  // or skip scheduled checks, so notices show when the history file last changed
+  // instead of the time the notice is drawn.
+  function historyUpdatedLabel() {
+    const updatedMs = productHistoryStore.data && productHistoryStore.data.updatedMs;
+    return updatedMs ? formatHistoryUpdated(updatedMs) : '';
+  }
+
   function showChangesBrowserNotification(kind, changes, options = {}) {
     const fromVisit = !!options.fromVisit;
     const label = dataKindLabel(kind);
-    const time = formatBrowserNotificationTime();
+    const updated = historyUpdatedLabel();
     const summary = browserChangesSummary(changes);
     showBrowserNotification({
       title: fromVisit ? 'Changes since your last visit' : `${label} update`,
-      subtitle: fromVisit ? `${label} · ${summary} · ${time}` : `${summary} · checked at ${time}`,
+      subtitle: [fromVisit ? label : '', summary, updated ? `history updated ${updated}` : ''].filter(Boolean).join(' · '),
       tone: 'changes',
       icon: 'bell',
       bodyHtml: browserChangesBodyHtml(changes, kind),
@@ -7757,14 +7766,15 @@
   function showNoChangesBrowserNotification(kind, options = {}) {
     const fromVisit = !!options.fromVisit;
     const label = dataKindLabel(kind);
+    const updated = historyUpdatedLabel();
     showBrowserNotification({
       title: fromVisit ? 'No changes since your last visit' : 'No changes',
-      subtitle: `${label} · checked at ${formatBrowserNotificationTime()}`,
+      subtitle: `${label} · ${updated ? `history last updated ${updated}` : 'no history update yet'}`,
       tone: 'none',
       icon: 'check',
       bodyHtml: fromVisit
-        ? '<p class="bn-empty-text">Nothing was added, changed, or removed while you were away.</p>'
-        : '<p class="bn-empty-text">Nothing new was added, changed, or removed since the last check.</p>'
+        ? '<p class="bn-empty-text">The GitHub product history file has no new changes since your last visit. GitHub can delay or skip scheduled checks.</p>'
+        : '<p class="bn-empty-text">The GitHub product history file has no new changes. GitHub can delay or skip scheduled checks.</p>'
     });
   }
 

@@ -9,8 +9,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:ital,wght@0,600;0,700;0,800;1,600;1,700;1,800;1,900&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=3.13.0">
-  <script src="appearance.js?v=3.13.0"></script>
+  <link rel="stylesheet" href="style.css?v=3.13.1">
+  <script src="appearance.js?v=3.13.1"></script>
   <script>
     (function () {
       try {
@@ -536,7 +536,7 @@
             <details class="settings-section help-item" open>
               <summary>How alerts work</summary>
               <div class="help-body">
-                <p>LitFarms Tracker checks LitFarms for changes on a shared hourly schedule. The GitHub check runs every hour at :07 UTC and saves each change to the product history file. If the hour has no successful check yet, extra tries at :17 and :27 UTC run it. Open pages refresh once an hour at :39 UTC, after the check has had time to finish, so every visitor counts down to the same times and reads the same changes. Keep a tracker tab open to get in-browser notifications at each check, or come back to the page later to see what changed while you were away.</p>
+                <p>LitFarms Tracker checks LitFarms for changes on a shared GitHub schedule. GitHub tries the check every hour at :07 UTC and saves each change to the product history file. If the hour has no successful check yet, extra tries at :17 and :27 UTC run it. GitHub does not promise to start scheduled runs on time: it can start them late or skip them, so a check can be late or missed. Open pages refresh once an hour at :39 UTC, so every visitor counts down to the same times and reads the same changes. Keep a tracker tab open to get in-browser notifications at each check, or come back to the page later to see what changed while you were away.</p>
                 <ol>
                   <li>Open the <strong>Notifications</strong> tab. Use the <strong>In-Browser</strong> panel for notices on this page, or the <strong>Ntfy</strong> panel for phone and email alerts.</li>
                   <li>Set up a channel. Add an Ntfy topic for app alerts or an email address for email alerts. Each channel turns on when it is set up.</li>
@@ -570,7 +570,7 @@
                   <li><strong>Clean read mode</strong> is on by default. It groups changes in plain words under <strong>Added</strong>, <strong>Changed</strong>, and <strong>Removed</strong>, and turns off the in-browser event switches.</li>
                   <li>In <strong>Added</strong>, new flower products list only the sizes that are in stock. Out-of-stock sizes and options show only under <strong>Changed</strong>, when they just went out of stock.</li>
                   <li>Turn clean read mode off to pick New Products, Stock &amp; Price Changes, and Removed Products for in-browser notifications.</li>
-                  <li>When the countdown reaches 0:00, the panel shows the changes from the GitHub product history file, <strong>No changes</strong>, or <strong>Check failed</strong>.</li>
+                  <li>When the countdown reaches 0:00, the panel shows the changes from the GitHub product history file, <strong>No changes</strong>, or <strong>Check failed</strong>. <strong>No changes</strong> notices show when the history file last changed, because GitHub can delay or skip scheduled checks.</li>
                   <li>When you come back to a page after an hour or more, the panel shows the changes since your last visit, <strong>No changes since your last visit</strong>, or <strong>Check failed</strong>.</li>
                   <li>In-browser notifications cover every product change, including removed products. Flower Filters and Specific Products do not affect them, and nothing is cut off with a "+N more" line.</li>
                   <li>Notifications stay until you close them with X. When a new one arrives, older product updates fold into a short header. Click the header to open it again.</li>
@@ -615,7 +615,7 @@
             </details>
           </div>
 
-          <p class="help-version">LitFarms Tracker &middot; Version 3.13.0 &middot; Unofficial product tracker</p>
+          <p class="help-version">LitFarms Tracker &middot; Version 3.13.1 &middot; Unofficial product tracker</p>
         </div>
       </div>
 
@@ -701,7 +701,7 @@
   <div id="browser-notification" class="browser-notification" role="status" aria-live="polite" aria-label="Product notifications" hidden></div>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="coa.js?v=3.13.0"></script>
-  <script src="app.js?v=3.13.0"></script>
+  <script src="coa.js?v=3.13.1"></script>
+  <script src="app.js?v=3.13.1"></script>
 </body>
 </html>

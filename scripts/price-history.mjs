@@ -3,8 +3,9 @@
    LitFarms Tracker — product history recorder
 
    Runs from the GitHub Actions workflow in .github/workflows/price-history.yml
-   once an hour (:07 UTC, with retry slots at :17 and :27 UTC when the hour has
-   no successful check yet). It fetches the public LitFarms flower and
+   on its hourly schedule (:07 UTC, with retry slots at :17 and :27 UTC when the
+   hour has no successful check yet). GitHub can delay or skip scheduled runs,
+   so the checks are best-effort. It fetches the public LitFarms flower and
    merchandise lists, updates the flower price and stock history, records
    product changes for the site's notifications, and writes product-history.json.
    The workflow commits that file to the lit-tracker-history branch. That branch
@@ -74,10 +75,11 @@ const MAX_UPDATE_VARIANTS = 200;
 const MAX_TITLE_LENGTH = 300;
 const MAX_LABEL_LENGTH = 200;
 
-// The workflow checks LitFarms once an hour at :07 UTC, with retry slots at :17 and
-// :27 UTC when the hour has no successful check yet. The site refreshes at :39 UTC,
-// after the check and its retry slots have had time to finish. Keep this list in step
-// with the cron line in .github/workflows/price-history.yml.
+// The workflow is scheduled to check LitFarms at :07 UTC each hour, with retry
+// slots at :17 and :27 UTC when the hour has no successful check yet. GitHub can
+// delay or skip scheduled runs. The site refreshes at :39 UTC, after the retry
+// slots have had time to finish. Keep this list in step with the cron line in
+// .github/workflows/price-history.yml.
 const REFRESH_MINUTES = [39];
 
 const PAGE_LIMIT = 250;

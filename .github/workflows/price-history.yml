@@ -1,21 +1,23 @@
 name: Product history
 
-# Checks LitFarms once an hour and saves flower price and stock history plus
-# product changes to the lit-tracker-history branch as product-history.json. The
-# branch holds only product-history.json. The site reads that file for the Price
-# History and Stock History tabs, the synced refresh timer, and the product
-# change notifications. This job only reads the public LitFarms product lists.
-# It has no browser data, no price targets, and no Ntfy settings.
+# Runs a scheduled check of LitFarms (set for :07 UTC each hour, best-effort) and
+# saves flower price and stock history plus product changes to the
+# lit-tracker-history branch as product-history.json. The branch holds only
+# product-history.json. The site reads that file for the Price History and Stock
+# History tabs, the synced refresh timer, and the product change notifications.
+# This job only reads the public LitFarms product lists. It has no browser data,
+# no price targets, and no Ntfy settings.
 #
 # The workflow uses the GitHub schedule trigger only, so no runner is held
 # between checks. Each run does one check at most and exits. GitHub's schedule
-# trigger is best-effort and can start a run late or skip it, so there are three
-# slots each hour: :07, :17, and :27 UTC. A scheduled run first asks GitHub
-# whether a run of this workflow already succeeded in the current UTC hour. If
-# one did, the run exits at once and does not contact LitFarms. If none did yet,
-# the run does the check, so later slots act as retries only when needed. The
-# pages refresh once an hour at :39 UTC, after the check and its retry slots, so
-# keep REFRESH_MINUTES in scripts/price-history.mjs in step with these times.
+# trigger is best-effort: it can start a run late or skip it, and it has skipped
+# whole hours on this repository. The check is scheduled for three slots each
+# hour: :07, :17, and :27 UTC. A scheduled run first asks GitHub whether a run of
+# this workflow already succeeded in the current UTC hour. If one did, the run
+# exits at once and does not contact LitFarms. If none did yet, the run does the
+# check, so later slots act as retries only when needed. The pages refresh once
+# an hour at :39 UTC, after the check and its retry slots, so keep
+# REFRESH_MINUTES in scripts/price-history.mjs in step with these times.
 #
 # A manual run (Run workflow) and a push that changes this workflow or the
 # script always do a check. The concurrency group cancels an older run when a
