@@ -2175,11 +2175,27 @@
 
   /* ---- Target prices (saved in this browser only) ---- */
 
-  // History files always key 28G Smalls under the "28G Smalls" tier, also when the
-  // "28G Smalls as a Tier" view option is off and the popup shows it under its base tier.
-  function canonicalHistorySize(tier, weight) {
-    if (weight === '28g (Smalls)') return { tier: '28G Smalls', weight };
-    return { tier, weight };
+  // 28G Smalls is a view grouping, not a LitFarms tier. A 28g (Smalls) variant sits in its
+  // base tier (Essential, Preferred, or Supreme), and history lines, targets, and watches
+  // key it by that base tier. Older files and saved browser data used the "28G Smalls"
+  // tier for every 28g (Smalls) variant; those entries stay readable as a fallback.
+  function historySizeFor(tier, weight, baseTier) {
+    if (weight !== SMALLS_WEIGHT) return { tier, weight };
+    if (BASE_TIERS.includes(baseTier)) return { tier: baseTier, weight };
+    if (BASE_TIERS.includes(tier)) return { tier, weight };
+    return { tier: SMALLS_TIER, weight };
+  }
+
+  function isLegacySmallsSize(tier, weight) {
+    return weight === SMALLS_WEIGHT && tier === SMALLS_TIER;
+  }
+
+  // Older "28G Smalls" targets, watches, alerts, and history lines pointed at the first
+  // 28g (Smalls) variant in the product list.
+  function legacySmallsBaseTierFor(product) {
+    const first = processFlowerVariants(product, { splitSmalls: true })
+      .find(candidate => candidate.correctedWeight === SMALLS_WEIGHT);
+    return first ? first.baseTier : null;
   }
 
   function readPriceTargets() {
@@ -2200,11 +2216,10 @@
       const target = Number(item.target);
       if (!HANDLE_KEY_PATTERN.test(handle) || !TIERS.includes(rawTier) || !WEIGHTS.includes(weight)) return;
       if (!Number.isInteger(target) || target <= 0 || target > MAX_PRICE_TARGET_CENTS) return;
-      const tier = canonicalHistorySize(rawTier, weight).tier;
-      const key = `${handle}|${tier}|${weight}`;
+      const key = `${handle}|${rawTier}|${weight}`;
       if (seen.has(key)) return;
       seen.add(key);
-      targets.push({ handle, tier, weight, target, armed: item.armed !== false });
+      targets.push({ handle, tier: rawTier, weight, target, armed: item.armed !== false });
     });
     return targets;
   }
@@ -2220,14 +2235,18 @@
     }
   }
 
-  function updatePriceTarget(handle, tier, weight, updater) {
-    const size = canonicalHistorySize(tier, weight);
+  // `legacy` is an older "28G Smalls" entry that this save replaces: the target moves to
+  // the base tier it now uses.
+  function updatePriceTarget(handle, tier, weight, updater, legacy = null) {
     const targets = readPriceTargets();
-    const index = targets.findIndex(item => item.handle === handle && item.tier === size.tier && item.weight === size.weight);
+    let index = targets.findIndex(item => item.handle === handle && item.tier === tier && item.weight === weight);
+    if (index < 0 && legacy) {
+      index = targets.findIndex(item => item.handle === handle && item.tier === legacy.tier && item.weight === legacy.weight);
+    }
     const next = updater(index >= 0 ? targets[index] : null);
     let stored = null;
     if (next) {
-      stored = { ...next, handle, tier: size.tier, weight: size.weight };
+      stored = { ...next, handle, tier, weight };
       if (index >= 0) targets[index] = stored;
       else targets.push(stored);
     } else if (index >= 0) {
@@ -2280,15 +2299,14 @@
       const backInStock = item.backInStock === true;
       const priceDrop = item.priceDrop === true;
       if (!backInStock && !priceDrop) return;
-      const tier = canonicalHistorySize(rawTier, weight).tier;
       const lastAvailable = item.lastAvailable === true ? true : item.lastAvailable === false ? false : null;
       const lastPrice = Number.isInteger(item.lastPrice) && item.lastPrice > 0 && item.lastPrice <= MAX_PRICE_TARGET_CENTS
         ? item.lastPrice
         : null;
-      const key = `${handle}|${tier}|${weight}`;
+      const key = `${handle}|${rawTier}|${weight}`;
       if (seen.has(key)) return;
       seen.add(key);
-      watches.push({ handle, tier, weight, backInStock, priceDrop, lastAvailable, lastPrice });
+      watches.push({ handle, tier: rawTier, weight, backInStock, priceDrop, lastAvailable, lastPrice });
     });
     return watches;
   }
@@ -2304,17 +2322,21 @@
     }
   }
 
-  function updateNtfyWatch(handle, tier, weight, updater) {
-    const size = canonicalHistorySize(tier, weight);
+  // `legacy` is an older "28G Smalls" entry that this save replaces: the watch moves to
+  // the base tier it now uses.
+  function updateNtfyWatch(handle, tier, weight, updater, legacy = null) {
     const watches = readNtfyWatches();
-    const index = watches.findIndex(item => item.handle === handle && item.tier === size.tier && item.weight === size.weight);
+    let index = watches.findIndex(item => item.handle === handle && item.tier === tier && item.weight === weight);
+    if (index < 0 && legacy) {
+      index = watches.findIndex(item => item.handle === handle && item.tier === legacy.tier && item.weight === legacy.weight);
+    }
     const next = updater(index >= 0 ? watches[index] : null);
     let stored = null;
     if (next && (next.backInStock || next.priceDrop)) {
       stored = {
         handle,
-        tier: size.tier,
-        weight: size.weight,
+        tier,
+        weight,
         backInStock: next.backInStock === true,
         priceDrop: next.priceDrop === true,
         lastAvailable: next.lastAvailable === true ? true : next.lastAvailable === false ? false : null,
@@ -2386,6 +2408,17 @@
     return sendNotification(config, kind === 'backInStock' ? 'LitFarms Back in Stock' : 'LitFarms Price Drop', message, kind === 'backInStock' ? 4 : 3);
   }
 
+  // Finds the live variant for a saved size. Base tiers match the variant's own tier, so
+  // 28g (Smalls) under Supreme stays apart from 28g (Smalls) under Essential. A legacy
+  // "28G Smalls" entry matches the first 28g (Smalls) variant, as older versions did.
+  function findAlertVariant(product, tier, weight) {
+    const variants = processFlowerVariants(product, { splitSmalls: true });
+    if (isLegacySmallsSize(tier, weight)) {
+      return variants.find(candidate => candidate.correctedWeight === SMALLS_WEIGHT) || null;
+    }
+    return variants.find(candidate => candidate.baseTier === tier && candidate.correctedWeight === weight) || null;
+  }
+
   // A target alerts once when the variant is in stock at or below the target, goes quiet,
   // and arms again after the price rises above the target or the target is changed.
   async function evaluatePriceTargetsOnce(products) {
@@ -2394,9 +2427,8 @@
     for (const item of targets) {
       const product = products.find(candidate => candidate.handle === item.handle);
       if (!product) continue;
-      const size = canonicalHistorySize(item.tier, item.weight);
-      const variant = processFlowerVariants(product, { splitSmalls: true })
-        .find(candidate => candidate.correctedTier === size.tier && candidate.correctedWeight === size.weight);
+      const size = { tier: item.tier, weight: item.weight };
+      const variant = findAlertVariant(product, item.tier, item.weight);
       if (!variant || !variant.hasPrice) continue;
       const priceCents = Math.round(variant.priceNumber * 100);
       if (priceCents > item.target) {
@@ -2430,9 +2462,8 @@
     for (const watch of watches) {
       const product = products.find(candidate => candidate.handle === watch.handle);
       if (!product) continue;
-      const size = canonicalHistorySize(watch.tier, watch.weight);
-      const variant = processFlowerVariants(product, { splitSmalls: true })
-        .find(candidate => candidate.correctedTier === size.tier && candidate.correctedWeight === size.weight);
+      const size = { tier: watch.tier, weight: watch.weight };
+      const variant = findAlertVariant(product, watch.tier, watch.weight);
       if (!variant || !variant.hasPrice) continue;
       const priceCents = Math.round(variant.priceNumber * 100);
       const available = variant.available === true;
@@ -2497,14 +2528,25 @@
 
   /* ---- Chart model and drawing ---- */
 
-  function getPriceHistoryLine(history, handle, tier, weight) {
+  // Looks up the history line for the selected variant. A 28g (Smalls) variant uses its
+  // base tier's line. An older file without that line falls back to the pooled "28G Smalls"
+  // line only for the base tier that line tracked (the first smalls variant), until the
+  // next check moves it; other smalls tiers do not borrow that pooled line.
+  function getPriceHistoryLine(history, handle, tier, weight, baseTier, legacyBaseTier) {
     if (!history || !history.products) return null;
     const product = history.products[handle];
     if (!product) return null;
-    const size = canonicalHistorySize(tier, weight);
-    const line = product[`${size.tier}|${size.weight}`];
-    if (!line || !line.p.length) return null;
-    return line;
+    const size = historySizeFor(tier, weight, baseTier);
+    const keys = [`${size.tier}|${size.weight}`];
+    if (size.weight === SMALLS_WEIGHT && size.tier !== SMALLS_TIER &&
+        legacyBaseTier && size.tier === legacyBaseTier) {
+      keys.push(`${SMALLS_TIER}|${SMALLS_WEIGHT}`);
+    }
+    for (const key of keys) {
+      const line = product[key];
+      if (line && line.p.length) return line;
+    }
+    return null;
   }
 
   function formatChartAxisDate(ms, spanMs) {
@@ -3196,20 +3238,31 @@
     let stockHistoryDrawToken = 0;
     let historyResizeFrame = null;
 
-    const readCurrentTarget = () => {
-      const size = canonicalHistorySize(activeTier, activeWeight);
-      return readPriceTargets().find(item =>
-        item.handle === product.handle && item.tier === size.tier && item.weight === size.weight) || null;
+    const currentSize = () => historySizeFor(activeTier, activeWeight, currentVariant ? currentVariant.baseTier : null);
+    // Older versions saved every 28g (Smalls) target and watch under the "28G Smalls" tier
+    // and pointed it at the first smalls variant. Accept that entry on the variant it
+    // covered and move it to the base tier on the next save.
+    const legacySmallsBaseTier = legacySmallsBaseTierFor(product);
+    const legacySmallsEntry = size => (
+      size.weight === SMALLS_WEIGHT && size.tier === legacySmallsBaseTier
+        ? { tier: SMALLS_TIER, weight: SMALLS_WEIGHT }
+        : null
+    );
+    const findStoredSize = (items, size) => {
+      const exact = items.find(item => item.handle === product.handle && item.tier === size.tier && item.weight === size.weight);
+      if (exact) return exact;
+      const legacy = legacySmallsEntry(size);
+      return legacy
+        ? items.find(item => item.handle === product.handle && item.tier === legacy.tier && item.weight === legacy.weight) || null
+        : null;
     };
 
-    const readCurrentWatch = () => {
-      const size = canonicalHistorySize(activeTier, activeWeight);
-      return readNtfyWatches().find(item =>
-        item.handle === product.handle && item.tier === size.tier && item.weight === size.weight) || null;
-    };
+    const readCurrentTarget = () => findStoredSize(readPriceTargets(), currentSize());
+
+    const readCurrentWatch = () => findStoredSize(readNtfyWatches(), currentSize());
 
     const sizeSummaryText = () => {
-      const size = canonicalHistorySize(activeTier, activeWeight);
+      const size = currentSize();
       const parts = [formatTargetSizeLabel(size.tier, size.weight)];
       if (currentVariant) {
         parts.push(`Now ${formatPrice(currentVariant.priceNumber)}`);
@@ -3318,14 +3371,14 @@
       }
 
       const history = productHistoryStore.data;
-      const line = getPriceHistoryLine(history, product.handle, activeTier, activeWeight);
+      const line = getPriceHistoryLine(history, product.handle, activeTier, activeWeight, currentVariant ? currentVariant.baseTier : null, legacySmallsBaseTier);
       if (statusEl) {
         statusEl.textContent = history.updatedMs
           ? `GitHub check · Updated ${formatHistoryUpdated(history.updatedMs)}`
           : 'GitHub check';
       }
-      const canonicalSize = canonicalHistorySize(activeTier, activeWeight);
-      const sizeLabel = formatTargetSizeLabel(canonicalSize.tier, canonicalSize.weight);
+      const historySize = currentSize();
+      const sizeLabel = formatTargetSizeLabel(historySize.tier, historySize.weight);
       const target = readCurrentTarget();
       const model = line ? buildPriceHistoryModel(history, line, {
         nowMs: Date.now(),
@@ -3506,9 +3559,8 @@
           if (priceTargetInput) priceTargetInput.focus();
           return;
         }
-        const size = canonicalHistorySize(activeTier, activeWeight);
-        const existing = readPriceTargets().find(item =>
-          item.handle === product.handle && item.tier === size.tier && item.weight === size.weight);
+        const size = currentSize();
+        const existing = readCurrentTarget();
         // Saving the same value again does not arm an alert that already fired, so a
         // double click cannot send the same alert twice. A new value arms it again.
         if (existing && existing.target === cents) {
@@ -3525,7 +3577,7 @@
           weight: size.weight,
           target: cents,
           armed: true
-        }));
+        }), legacySmallsEntry(size));
         const channelReady = !!buildTargetNotificationConfig();
         syncPriceTargetUi();
         showToast(channelReady
@@ -3537,8 +3589,8 @@
       });
       if (priceTargetClear) {
         priceTargetClear.addEventListener('click', () => {
-          const size = canonicalHistorySize(activeTier, activeWeight);
-          updatePriceTarget(product.handle, size.tier, size.weight, () => null);
+          const size = currentSize();
+          updatePriceTarget(product.handle, size.tier, size.weight, () => null, legacySmallsEntry(size));
           syncPriceTargetUi();
           showToast('Target alert removed.');
         });
@@ -3547,7 +3599,7 @@
 
     watchToggles.forEach(toggle => toggle.addEventListener('change', () => {
       const key = toggle.dataset.watchToggle;
-      const size = canonicalHistorySize(activeTier, activeWeight);
+      const size = currentSize();
       const checked = toggle.checked;
       updateNtfyWatch(product.handle, size.tier, size.weight, current => {
         const base = current || {
@@ -3567,7 +3619,7 @@
           if (key === 'priceDrop') next.lastPrice = Math.round(currentVariant.priceNumber * 100);
         }
         return next;
-      });
+      }, legacySmallsEntry(size));
       syncWatchUi();
       const sizeLabel = formatTargetSizeLabel(size.tier, size.weight);
       const alertName = key === 'backInStock' ? 'Back-in-stock alert' : 'Price drop alert';
@@ -6425,13 +6477,13 @@
     return processFlowerVariants(product, { splitSmalls: true }).some(variant => variantMatchesNotificationFilters(variant));
   }
 
-  // A product can list the same tier and weight slot more than once (for example 28G Smalls
-  // under Essential, Preferred, and Supreme all map to the 28G Smalls slot). The card shows
-  // the first variant of each slot, so notifications use that variant too.
+  // A product can list 28G Smalls under more than one base tier. Each base tier is its own
+  // slot, so notifications keep Supreme 28G SMALLS apart from Essential 28G SMALLS.
   function firstVariantBySlot(product) {
     const slots = new Map();
     processFlowerVariants(product, { splitSmalls: true }).forEach(variant => {
-      const key = `${variant.correctedTier}|${variant.correctedWeight}`;
+      const tier = BASE_TIERS.includes(variant.baseTier) ? variant.baseTier : variant.correctedTier;
+      const key = `${tier}|${variant.correctedWeight}`;
       if (!slots.has(key)) slots.set(key, variant);
     });
     return slots;
@@ -6608,6 +6660,15 @@
     return processFlowerVariants(rawProduct, { splitSmalls: true })[0] || null;
   }
 
+  // Older change updates used the "28G Smalls" tier for 28g (Smalls) lines and stored the
+  // base tier beside it. Use the base-tier key so entries from before and after the
+  // change join the same slot.
+  function historyLineKey(key, baseTier) {
+    const weight = String(key || '').split('|')[1] || '';
+    if (weight === SMALLS_WEIGHT && BASE_TIERS.includes(baseTier)) return `${baseTier}|${weight}`;
+    return key;
+  }
+
   function historyFlowerProduct(handle, title, lines) {
     const variants = [];
     (lines || []).forEach(line => {
@@ -6698,10 +6759,11 @@
   function foldFlowerHistoryEvents(events) {
     const slots = new Map();
     events.forEach(entry => {
-      let slot = slots.get(entry.key);
+      const key = historyLineKey(entry.key, entry.baseTier);
+      let slot = slots.get(key);
       if (!slot) {
-        slot = { key: entry.key, baseTier: '', isNew: false, removed: false, start: null, cur: null };
-        slots.set(entry.key, slot);
+        slot = { key, baseTier: '', isNew: false, removed: false, start: null, cur: null };
+        slots.set(key, slot);
       }
       if (entry.baseTier) slot.baseTier = entry.baseTier;
       if (entry.isNew) {
@@ -6790,12 +6852,16 @@
       if (lastProduct && lastProduct.type === 'added') {
         const lastIndex = state.events.lastIndexOf(lastProduct);
         const finalLines = new Map();
-        (lastProduct.lines || []).forEach(line => finalLines.set(line.key, { ...line }));
+        (lastProduct.lines || []).forEach(line => {
+          const key = historyLineKey(line.key, line.baseTier);
+          finalLines.set(key, { ...line, key });
+        });
         state.events.slice(lastIndex + 1).forEach(event => {
           if (event.type !== 'line') return;
           const entry = event.entry;
-          if (entry.isRemoved) finalLines.delete(entry.key);
-          else finalLines.set(entry.key, { key: entry.key, priceCents: entry.priceCents, available: !!entry.available, baseTier: entry.baseTier || '' });
+          const key = historyLineKey(entry.key, entry.baseTier);
+          if (entry.isRemoved) finalLines.delete(key);
+          else finalLines.set(key, { key, priceCents: entry.priceCents, available: !!entry.available, baseTier: entry.baseTier || '' });
         });
         if (!firstProduct || firstProduct.type === 'added') {
           const product = historyFlowerProduct(state.handle, state.title, Array.from(finalLines.values()));
@@ -6804,7 +6870,10 @@
         }
         // Removed and then listed again: compare the old lines with the new lines.
         const baseline = new Map();
-        (firstProduct.lines || []).forEach(line => baseline.set(line.key, line));
+        (firstProduct.lines || []).forEach(line => {
+          const key = historyLineKey(line.key, line.baseTier);
+          baseline.set(key, { ...line, key });
+        });
         const variants = diffFlowerHistoryLines(baseline, finalLines);
         if (variants.length) changes.stockChanged.push(historyFlowerChangedProduct(state.handle, state.title, variants));
         return;
@@ -7077,6 +7146,18 @@
     };
   }
 
+  // Tier and weight label for one flower size in Ntfy messages and in-browser notices.
+  // A 28g (Smalls) variant uses its base tier (for example "Supreme 28G SMALLS"), so
+  // smalls under different base tiers never share one label.
+  function flowerVariantLabel(variant) {
+    if (!variant) return '';
+    if (variant.correctedWeight === SMALLS_WEIGHT) {
+      const tier = BASE_TIERS.includes(variant.baseTier) ? variant.baseTier : SMALLS_TIER;
+      return formatTargetSizeLabel(tier, variant.correctedWeight);
+    }
+    return `${variant.correctedTier || ''} ${formatWeight(variant.correctedWeight)}`.trim();
+  }
+
   function buildNtfyMessage({ new: filteredNew, stockChanged: filteredStock, removed: filteredRemoved }) {
     let message = '';
 
@@ -7086,7 +7167,7 @@
         const matchingVariants = Array.from(firstVariantBySlot(product).values()).filter(variant => variantMatchesNotificationFilters(variant, product));
         message += `🌿 ${cleanProductTitle(product)}\n`;
         matchingVariants.forEach(variant => {
-          message += `   • ${variant.correctedTier} ${formatWeight(variant.correctedWeight)}\n`;
+          message += `   • ${flowerVariantLabel(variant)}\n`;
           message += `     ${formatPrice(variant.priceNumber)} ${variant.available ? '(In Stock)' : '(Out of Stock)'}\n`;
         });
         message += '\n';
@@ -7106,7 +7187,7 @@
         if (newVariants.length) {
           message += '   🆕 NEW VARIANTS ADDED:\n';
           newVariants.forEach(variant => {
-            message += `      • ${variant.correctedTier} ${formatWeight(variant.correctedWeight)}\n`;
+            message += `      • ${flowerVariantLabel(variant)}\n`;
             message += `        ${formatPrice(variant.priceNumber)} (${variant.available ? 'In Stock' : 'Out of Stock'})\n`;
           });
           message += '\n';
@@ -7115,7 +7196,7 @@
         if (nowInStock.length) {
           message += '   ✅ NOW IN STOCK:\n';
           nowInStock.forEach(variant => {
-            message += `      • ${variant.correctedTier} ${formatWeight(variant.correctedWeight)}\n`;
+            message += `      • ${flowerVariantLabel(variant)}\n`;
             message += `        ${formatPrice(variant.priceNumber)}\n`;
           });
           message += '\n';
@@ -7124,7 +7205,7 @@
         if (nowOutOfStock.length) {
           message += '   ❌ NOW OUT OF STOCK:\n';
           nowOutOfStock.forEach(variant => {
-            message += `      • ${variant.correctedTier} ${formatWeight(variant.correctedWeight)}\n`;
+            message += `      • ${flowerVariantLabel(variant)}\n`;
             message += `        ${formatPrice(variant.priceNumber > 0 ? variant.priceNumber : variant.oldPrice)}\n`;
           });
           message += '\n';
@@ -7134,7 +7215,7 @@
           message += '   💰 PRICE CHANGES:\n';
           priceChanges.forEach(variant => {
             const difference = variant.oldPrice - variant.priceNumber;
-            message += `      • ${variant.correctedTier} ${formatWeight(variant.correctedWeight)}\n`;
+            message += `      • ${flowerVariantLabel(variant)}\n`;
             message += `        Was: ${formatPrice(variant.oldPrice)} → Now: ${formatPrice(variant.priceNumber)}\n`;
             message += `        ${difference > 0 ? '↓' : '↑'} ${Math.abs(difference).toFixed(2)} ${difference > 0 ? 'decrease' : 'increase'}\n`;
           });
@@ -7149,7 +7230,7 @@
         const matchingVariants = Array.from(firstVariantBySlot(product).values()).filter(variant => variantMatchesNotificationFilters(variant, product));
         message += `❌ ${cleanProductTitle(product)}\n`;
         matchingVariants.forEach(variant => {
-          message += `   • ${variant.correctedTier} ${formatWeight(variant.correctedWeight)}\n`;
+          message += `   • ${flowerVariantLabel(variant)}\n`;
         });
         message += '\n';
       });
@@ -7234,8 +7315,7 @@
   // Label for one option in the panel: tier and weight for flower, option values for merchandise.
   function browserVariantLabel(kind, variant) {
     if (kind === 'merch') return variant.label || 'Option';
-    if (variant.correctedTier === SMALLS_TIER) return SMALLS_TIER;
-    return `${variant.correctedTier || ''} ${formatWeight(variant.correctedWeight)}`.trim();
+    return flowerVariantLabel(variant);
   }
 
   function hasBrowserChanges(changes) {

@@ -21,7 +21,7 @@
      "products": {
        "<handle>": {
          "<Tier>|<weight>": {
-           "p": [[hour, priceCents], ...],  // 28G Smalls uses tier "28G Smalls"
+           "p": [[hour, priceCents], ...],  // variant tier + weight, e.g. "Supreme|28g (Smalls)"
            "s": [[hour, 1 | 0], ...]        // 1 = in stock, 0 = out of stock
          }
        }
@@ -44,6 +44,11 @@
        }
      ]
    }
+
+   Each line is keyed by the flower's own tier and weight. A 28g (Smalls) variant keeps
+   its base tier, so smalls under Essential, Preferred, and Supreme each get their own
+   line (for example "Supreme|28g (Smalls)"). Older files keyed every 28g (Smalls)
+   variant under "28G Smalls"; the script moves that line to the base tier it tracked.
 
    The history is sparse: one price point per day for every tier + weight line,
    one point for every price change, and one point for every stock change.
@@ -264,8 +269,9 @@ function extractFlowerProducts(rawProducts) {
       const priceCents = Math.round(priceNumber * 100);
       if (!Number.isInteger(priceCents) || priceCents <= 0 || priceCents > MAX_PRICE_CENTS) continue;
 
-      const tierName = weight === SMALLS_WEIGHT ? SMALLS_TIER : tier;
-      const key = `${tierName}|${weight}`;
+      // A 28g (Smalls) variant keeps its own base tier, so smalls under Essential,
+      // Preferred, and Supreme each get their own history line.
+      const key = `${tier}|${weight}`;
       if (lines.has(key)) continue;
       lines.set(key, { priceCents, available: variant.available === true, baseTier: tier });
     }
@@ -625,6 +631,76 @@ function prunePoints(points, cutoffHour) {
   return points.slice(keepFrom);
 }
 
+const LEGACY_SMALLS_KEY = `${SMALLS_TIER}|${SMALLS_WEIGHT}`;
+
+// Joins two point lists for the same line. `primary` wins when both have the same hour.
+function mergePoints(primary, secondary) {
+  const byHour = new Map();
+  for (const point of secondary) byHour.set(point[0], point[1]);
+  for (const point of primary) byHour.set(point[0], point[1]);
+  return [...byHour.entries()].sort((a, b) => a[0] - b[0]);
+}
+
+// The base tier that the newest saved change update recorded for a product's old
+// "28G Smalls" line, if any. Older versions stored the first smalls variant's real tier
+// beside each changed or added line.
+function lastLegacySmallsBaseTier(history, handle) {
+  const updates = Array.isArray(history.updates) ? history.updates : [];
+  for (let index = updates.length - 1; index >= 0; index -= 1) {
+    const update = updates[index];
+    if (!update || update.kind !== 'flower') continue;
+    for (const listName of ['changed', 'added']) {
+      const items = Array.isArray(update[listName]) ? update[listName] : [];
+      for (const item of items) {
+        if (!item || item.handle !== handle) continue;
+        const lines = Array.isArray(item.variants) ? item.variants : (Array.isArray(item.lines) ? item.lines : []);
+        for (const line of lines) {
+          if (line && line.key === LEGACY_SMALLS_KEY && BASE_TIERS.includes(line.baseTier)) return line.baseTier;
+        }
+      }
+    }
+  }
+  return null;
+}
+
+// Older files keyed every 28g (Smalls) variant under the "28G Smalls" tier, so a product
+// with smalls in more than one base tier shared one line and only the first variant was
+// tracked. Move that line to the base tier it tracked: the base tier in the newest saved
+// change update, or the first 28g (Smalls) variant in the LitFarms list when no update
+// records it (the variant the old first-match rule used).
+function migrateLegacySmallsLines(history, flowerCurrent) {
+  const migrated = new Set();
+  for (const [handle, historyLines] of Object.entries(history.products)) {
+    const legacy = historyLines[LEGACY_SMALLS_KEY];
+    if (!legacy) continue;
+    const current = flowerCurrent.get(handle);
+    if (!current) continue;
+    let baseTier = lastLegacySmallsBaseTier(history, handle);
+    if (!baseTier) {
+      for (const [lineKey, line] of current.lines) {
+        if (lineKey.endsWith(`|${SMALLS_WEIGHT}`)) {
+          baseTier = line.baseTier;
+          break;
+        }
+      }
+    }
+    if (!baseTier) continue;
+    const targetKey = `${baseTier}|${SMALLS_WEIGHT}`;
+    const existing = historyLines[targetKey];
+    if (existing) {
+      historyLines[targetKey] = {
+        p: mergePoints(existing.p, legacy.p),
+        s: mergePoints(existing.s, legacy.s)
+      };
+    } else {
+      historyLines[targetKey] = legacy;
+    }
+    delete historyLines[LEGACY_SMALLS_KEY];
+    migrated.add(handle);
+  }
+  return migrated;
+}
+
 function compareLineKeys(a, b) {
   const [tierA, weightA] = a.split('|');
   const [tierB, weightB] = b.split('|');
@@ -699,6 +775,11 @@ function updateHistory(history, flowerCurrent, merchCurrent, nowMs, options = {}
     return { hour: latestHour, behind: true, changed: false, stats };
   }
 
+  // Lines saved by older versions under the "28G Smalls" tier move to the base tier
+  // they tracked before the new lines are compared with LitFarms.
+  const migratedSmalls = migrateLegacySmallsLines(history, flowerCurrent);
+  if (migratedSmalls.size) changed = true;
+
   const nowIso = new Date(nowMs).toISOString();
   const oldNames = history.names || Object.create(null);
   const oldListed = new Set(fresh || migrated ? flowerCurrent.keys() : Object.keys(oldNames));
@@ -731,6 +812,7 @@ function updateHistory(history, flowerCurrent, merchCurrent, nowMs, options = {}
 
     for (const [lineKey, line] of current.lines) {
       let entry = historyLines[lineKey];
+      const createdLine = !entry;
       if (!entry) {
         entry = { p: [], s: [] };
         historyLines[lineKey] = entry;
@@ -745,7 +827,9 @@ function updateHistory(history, flowerCurrent, merchCurrent, nowMs, options = {}
 
       if (!fresh && !isNewProduct) {
         if (!lastPrice) {
-          addFlowerChange(handle, current.title, {
+          // A product that just moved its smalls line keeps its other 28g (Smalls)
+          // variants out of the "new size" notices; they were listed before.
+          if (!(createdLine && migratedSmalls.has(handle))) addFlowerChange(handle, current.title, {
             key: lineKey,
             priceCents: line.priceCents,
             available: line.available,
