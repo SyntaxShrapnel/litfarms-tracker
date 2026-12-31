@@ -2812,7 +2812,7 @@
     return d;
   }
 
-  function renderPriceHistoryChart(model, width, rangeLabel) {
+  function renderPriceHistoryChart(model, width, rangeLabel, sizeLabel = '') {
     const frame = historyChartFrame(width);
     const { W, padL, padR, padT, plotW, plotH, plotBottom, H } = frame;
     const span = Math.max(1, model.domainEnd - model.rangeStart);
@@ -2867,7 +2867,8 @@
         `<text class="ph-target-label" x="${W - padR - 2}" y="${targetLabelY.toFixed(1)}" text-anchor="end">Target ${escapeHtml(formatPrice(model.targetCents / 100))}</text>`;
     }
 
-    const ariaLabel = `Price history for ${rangeLabel}: low ${formatPrice(model.low / 100)}, ` +
+    const contextLabel = sizeLabel ? `${sizeLabel}, ${rangeLabel}` : rangeLabel;
+    const ariaLabel = `Price history for ${contextLabel}: low ${formatPrice(model.low / 100)}, ` +
       `high ${formatPrice(model.high / 100)}, last ${formatPrice(model.last / 100)}.`;
     const html = `<svg class="history-chart-svg price-chart-svg" role="img" aria-label="${escapeHtml(ariaLabel)}" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" focusable="false">` +
       `<defs><linearGradient id="priceAreaRamp" x1="0" y1="0" x2="0" y2="1">` +
@@ -2888,7 +2889,7 @@
     };
   }
 
-  function renderStockHistoryChart(model, width, rangeLabel) {
+  function renderStockHistoryChart(model, width, rangeLabel, sizeLabel = '') {
     const frame = historyChartFrame(width);
     const { W, padL, padR, padT, plotW, plotH, plotBottom, H } = frame;
     const span = Math.max(1, model.domainEnd - model.rangeStart);
@@ -2927,7 +2928,8 @@
 
     const inPercent = model.outPercent === null ? null : 100 - model.outPercent;
     const stateText = model.currentStock === 1 ? ' Currently in stock.' : model.currentStock === 0 ? ' Currently out of stock.' : '';
-    const ariaLabel = `Stock history for ${rangeLabel}: in stock ${inPercent === null ? 'for an unknown time' : `${inPercent}% of tracked time`}, ` +
+    const contextLabel = sizeLabel ? `${sizeLabel}, ${rangeLabel}` : rangeLabel;
+    const ariaLabel = `Stock history for ${contextLabel}: in stock ${inPercent === null ? 'for an unknown time' : `${inPercent}% of tracked time`}, ` +
       `${model.stockChangeCount} stock ${model.stockChangeCount === 1 ? 'change' : 'changes'}.${stateText}`;
     const html = `<svg class="history-chart-svg stock-chart-svg" role="img" aria-label="${escapeHtml(ariaLabel)}" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" focusable="false">` +
       `<defs><linearGradient id="stockAreaRamp" x1="0" y1="0" x2="0" y2="1">` +
@@ -3149,6 +3151,10 @@
     let activeWeight = initialVariant && initialVariant.correctedTier === activeTier
       ? initialVariant.correctedWeight
       : pickInitialWeight(variantsByTier[activeTier]);
+    // The 28G Smalls tier can hold the same weight in more than one base tier, so keep
+    // the exact variant chosen on the card until the tier or weight changes.
+    let activeVariantId = initialVariant && initialVariant.correctedTier === activeTier &&
+      initialVariant.correctedWeight === activeWeight ? initialVariant.id : null;
 
     // Strain type, tier, weight, and stock are already shown by the image badge, the
     // active tier tab, the weight chips, and the stock label by the price. Only list
@@ -3391,10 +3397,11 @@
       }
 
       const rangeLabel = priceHistoryRangeDays === 365 ? 'the last year' : `the last ${priceHistoryRangeDays} days`;
+      const sizeHeaderHtml = `<p class="history-size" data-history-size>${escapeHtml(sizeLabel)}</p>`;
       const chartWidth = Math.max(contentEl.clientWidth || 0, 240);
       const chart = isPrice
-        ? renderPriceHistoryChart(model, chartWidth, rangeLabel)
-        : renderStockHistoryChart(model, chartWidth, rangeLabel);
+        ? renderPriceHistoryChart(model, chartWidth, rangeLabel, sizeLabel)
+        : renderStockHistoryChart(model, chartWidth, rangeLabel, sizeLabel);
       if (!chart) {
         contentEl.innerHTML = `<p class="price-history-message">No stock history for ${escapeHtml(sizeLabel)} yet.</p>`;
         return;
@@ -3407,6 +3414,7 @@
           ? `<p class="history-target-row"><span class="history-target-text">Target ${escapeHtml(formatPrice(target.target / 100))}${target.armed ? '' : ' · alert sent'}</span><button type="button" class="history-link-btn" data-open-tab="ntfy">Edit in Ntfy Settings</button></p>`
           : `<p class="history-target-row"><span class="history-target-text">No target price set.</span><button type="button" class="history-link-btn" data-open-tab="ntfy">Set a target in Ntfy Settings</button></p>`;
         contentEl.innerHTML = `
+          ${sizeHeaderHtml}
           <div class="price-chart-wrap">
             ${chart.html}
             <div class="price-chart-tooltip" data-history-tooltip hidden></div>
@@ -3447,6 +3455,7 @@
             </div>`
           : '';
         contentEl.innerHTML = `
+          ${sizeHeaderHtml}
           <div class="price-chart-wrap">
             ${chart.html}
             <div class="price-chart-tooltip" data-history-tooltip hidden></div>
@@ -3671,16 +3680,25 @@
     const syncModal = (initial = false) => {
       const tierVariants = getTierVariants(activeTier);
       if (!tierVariants.length) return;
-      if (!tierVariants.some(v => v.correctedWeight === activeWeight)) {
-        activeWeight = pickInitialWeight(tierVariants, activeWeight);
+      let variant = activeVariantId
+        ? tierVariants.find(v => sameVariantId(v.id, activeVariantId) && v.correctedWeight === activeWeight) || null
+        : null;
+      if (!variant) {
+        if (!tierVariants.some(v => v.correctedWeight === activeWeight)) {
+          activeWeight = tierSwitchWeight(tierVariants, activeWeight);
+        }
+        // Match the card: in 28G Smalls, pick the same base tier as the card (cheapest
+        // in-stock one, or the cheapest one when all are out of stock).
+        variant = pickTierVariant(tierVariants, activeWeight, getPriceSortDirection()) || tierVariants[0];
       }
-      let variant = tierVariants.find(v => v.correctedWeight === activeWeight) || tierVariants[0];
       if (!variant) return;
       activeWeight = variant.correctedWeight;
+      activeVariantId = variant.id;
       currentVariant = variant;
       if (activeProductPopup && activeProductPopup.kind === 'flower' && activeProductPopup.handle === product.handle) {
         activeProductPopup.tier = activeTier;
         activeProductPopup.weight = activeWeight;
+        activeProductPopup.variantId = activeVariantId;
       }
 
       $$('.tier-tab', tierTabsEl).forEach(tab => {
@@ -3760,7 +3778,9 @@
       const tab = event.target.closest('.tier-tab');
       if (!tab) return;
       activeTier = tab.dataset.tier;
-      activeWeight = pickInitialWeight(getTierVariants(activeTier), activeWeight);
+      activeVariantId = null;
+      const tierVariants = getTierVariants(activeTier);
+      activeWeight = tierSwitchWeight(tierVariants, activeWeight);
       syncModal();
     });
 
@@ -3768,6 +3788,7 @@
       const chip = event.target.closest('button.weight-chip');
       if (!chip || !chip.dataset.weight) return;
       activeWeight = chip.dataset.weight;
+      activeVariantId = null;
       syncModal();
     });
 
@@ -3789,7 +3810,7 @@
     });
 
     modalReturnHandle = product.handle;
-    activeProductPopup = { kind: 'flower', handle: product.handle, tier: activeTier, weight: activeWeight };
+    activeProductPopup = { kind: 'flower', handle: product.handle, tier: activeTier, weight: activeWeight, variantId: activeVariantId };
     syncModal(true);
     if (options.fromRefresh && modal.classList.contains('open')) {
       if (!modal.contains(document.activeElement)) focusFirstIn(modal);
@@ -4642,6 +4663,21 @@
     return sorted[0] ? sorted[0].correctedWeight : null;
   }
 
+  // Keeps the 28g weight on a 28G Smalls tier switch when the next tier lists it. 28G
+  // Smalls uses the 28g weight, so a base tier without 28g (Smalls) keeps 28g when that
+  // tier has it (for example Supreme 28G instead of 3.5G), even while 28g is out of stock.
+  function tierSwitchWeight(tierVariants, currentWeight) {
+    if (tierVariants && tierVariants.length && currentWeight === SMALLS_WEIGHT) {
+      if (tierVariants.some(v => v.correctedWeight === SMALLS_WEIGHT)) return SMALLS_WEIGHT;
+      if (tierVariants.some(v => v.correctedWeight === '28g')) return '28g';
+    }
+    return pickInitialWeight(tierVariants, currentWeight);
+  }
+
+  function sameVariantId(a, b) {
+    return a != null && b != null && String(a) === String(b);
+  }
+
   function getDefaultFlowerVariant(product, filters = state.filters) {
     const variants = getFilteredFlowerVariants(product, filters);
     if (!variants.length) return null;
@@ -4772,7 +4808,7 @@
       if (!tierVariants.length) return;
 
       if (!tierVariants.some(v => v.correctedWeight === activeWeight)) {
-        activeWeight = pickInitialWeight(tierVariants, activeWeight);
+        activeWeight = tierSwitchWeight(tierVariants, activeWeight);
       }
 
       let variant = pickTierVariant(tierVariants, activeWeight, priceDirection) || tierVariants[0];
@@ -4845,7 +4881,8 @@
       tab.addEventListener('click', event => {
         event.stopPropagation();
         activeTier = tab.dataset.tier;
-        activeWeight = pickInitialWeight(getTierVariants(activeTier), activeWeight);
+        const tierVariants = getTierVariants(activeTier);
+        activeWeight = tierSwitchWeight(tierVariants, activeWeight);
         syncCard();
       });
     });
@@ -4991,7 +5028,8 @@
       if (productModal && productModal.classList.contains('open')) {
         const freshProduct = state.products.find(product => product.handle === reopenPopup.handle);
         const freshVariants = freshProduct ? getFilteredFlowerVariants(freshProduct, state.filters) : [];
-        const freshVariant = freshVariants.find(v => v.correctedTier === reopenPopup.tier && v.correctedWeight === reopenPopup.weight)
+        const freshVariant = freshVariants.find(v => sameVariantId(v.id, reopenPopup.variantId))
+          || freshVariants.find(v => v.correctedTier === reopenPopup.tier && v.correctedWeight === reopenPopup.weight)
           || freshVariants.find(v => v.correctedTier === reopenPopup.tier)
           || null;
         if (freshProduct && freshVariant) openFlowerProductModal(freshProduct, freshVariant, { fromRefresh: true });
