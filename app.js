@@ -1810,10 +1810,11 @@
 
      The GitHub job in .github/workflows/price-history.yml checks LitFarms once an
      hour and writes product-history.json on the lit-tracker-history branch.
-     That branch holds only that file. The file holds the flower price and stock
-     history for the popup charts, the change updates for notifications, and the UTC
-     minutes when the pages refresh. Target prices and Ntfy settings stay in this
-     browser only.
+     That branch holds product-history.json and an optional README.md. The
+     workflow keeps the README when it saves the history. The history file holds
+     the flower price and stock history for the popup charts, the change updates
+     for notifications, and the UTC minutes when the pages refresh. Target prices
+     and Ntfy settings stay in this browser only.
      ------------------------------------------------------------------------ */
 
   const PRODUCT_HISTORY_BRANCH = 'lit-tracker-history';

@@ -9,7 +9,8 @@
    merchandise lists, updates the flower price and stock history, records
    product changes for the site's notifications, and writes product-history.json.
    The workflow commits that file to the lit-tracker-history branch. That branch
-   holds only that file.
+   holds product-history.json and an optional README.md. The workflow keeps the
+   README when it saves the history.
 
    File format (v2):
    {
